@@ -197,4 +197,37 @@ void main() {
     expect(mine.deleted, isFalse);
     expect(a.storagePath(d.storagePathId)!.template, 'Casa/Via acacia/{created_year}/Lavori condominiali/Box/{title} {data}');
   });
+
+  group('"Via Acacia" tra le persone', () {
+    Archive archive() {
+      final a = Archive.starter();
+      a.config.people.add(Person(name: 'Via Acacia'));
+      ensurePeopleEntities(a);
+      return a;
+    }
+
+    test('spostando in Casa/Via acacia/… la cartella resta nel percorso', () {
+      final a = archive();
+      final d = Document(title: 'Ripartizione spese', content: 'ripartizione spese box', typeId: 'st-casa', created: DateTime(2026, 7, 29));
+      a.documents[d.id] = d;
+      applyFolderCorrection(a, d, folders: ['Casa', 'Via acacia', 'Lavori condominiali', '2026', 'Box']);
+      final other = Document(title: 'Altro', content: 'x', typeId: 'st-casa', created: DateTime(2026, 8, 1))
+        ..storagePathId = d.storagePathId
+        ..customFields[personFieldId] = 'Via Acacia';
+      expect(drivePath(a, other).$1, ['Casa', 'Via acacia', 'Lavori condominiali', '2026', 'Box']);
+    });
+
+    test('i percorsi vecchi con {persona} si correggono', () {
+      final a = archive();
+      final p = StoragePath(name: 'Lavori condominiali / Box', template: 'Casa/{persona}/Lavori condominiali/{created_year}/Box/{title} {data}', learned: true);
+      a.storagePaths[p.id] = p;
+      final d = Document(title: 'Ripartizione', typeId: 'st-casa', created: DateTime(2026, 7, 29))
+        ..storagePathId = p.id
+        ..customFields[personFieldId] = 'Via Acacia';
+      a.documents[d.id] = d;
+      expect(drivePath(a, d).$1, ['Casa', 'Lavori condominiali', '2026', 'Box']);
+      expect(fixPersonInPaths(a), 1);
+      expect(drivePath(a, d).$1, ['Casa', 'Via Acacia', 'Lavori condominiali', '2026', 'Box']);
+    });
+  });
 }
