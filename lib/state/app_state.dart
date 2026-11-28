@@ -112,6 +112,7 @@ class AppState extends ChangeNotifier {
     mail = await storage.loadMail();
     onDrive = await storage.loadOnDrive();
     meanings = await storage.loadMeanings();
+    driveFolders = await storage.loadDriveFolders();
     // Passaggio a "prima la persona": i file si spostano alla prossima
     // sincronizzazione, poi il riordino toglie le vecchie cartelle vuote.
     if (!settings.personFirst) {
@@ -720,6 +721,20 @@ class AppState extends ChangeNotifier {
 
   /// Il PDF del documento: l'originale se è sul telefono, altrimenti quello
   /// su Drive (la versione PDF/A, se c'è), scaricato.
+  /// Le cartelle che esistono su Drive (anche vuote o create a mano lì):
+  /// l'archivio e la scelta della cartella le mostrano tutte.
+  List<List<String>> driveFolders = const [];
+
+  Future<void> _refreshDriveFolders() async {
+    try {
+      driveFolders = await drive.listFolderTree(folderId: _folder);
+      await storage.saveDriveFolders(driveFolders);
+      notifyListeners();
+    } catch (_) {
+      // Si riprova alla prossima sincronizzazione.
+    }
+  }
+
   /// File aperti di recente (si tengono un giorno, per non riscaricarli).
   final Map<String, DateTime> _opened = {};
 
@@ -842,6 +857,7 @@ class AppState extends ChangeNotifier {
         await Future<void>.delayed(const Duration(seconds: 1));
       }
       await drive.trashFolderIfEmpty(folderId: _folder, path: path);
+      await _refreshDriveFolders();
     } catch (_) {
       // Riprova il riordino settimanale.
     }
@@ -1624,6 +1640,7 @@ class AppState extends ChangeNotifier {
       }
       onDrive = out.remoteNames;
       await storage.saveOnDrive(onDrive);
+      unawaited(_refreshDriveFolders());
       // Originali sul telefono (es. Download) dei documenti ormai su Drive.
       try {
         await _deleteOriginals();

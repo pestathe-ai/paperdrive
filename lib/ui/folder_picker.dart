@@ -105,6 +105,9 @@ class _FolderPickerState extends State<FolderPicker> {
       final (f, _) = drivePath(a, d);
       if (f.length > path.length && under(f)) add(f[path.length], 1);
     }
+    for (final f in widget.app.driveFolders) {
+      if (f.length > path.length && under(f)) add(f[path.length], 0);
+    }
     for (final c in _created) {
       final f = c.split('/');
       if (f.length == path.length + 1 && under(f)) add(f.last, 0);
@@ -172,7 +175,7 @@ class _FolderPickerState extends State<FolderPicker> {
                   leading: Icon(dated.hasMatch(n) ? Icons.folder_outlined : Icons.folder,
                       color: dated.hasMatch(n) ? null : brandBlue),
                   title: Text(label(n), style: const TextStyle(fontWeight: FontWeight.w600)),
-                  subtitle: sub[n] == 0 ? const Text('nuova') : null,
+                  subtitle: sub[n] == 0 ? const Text('vuota') : null,
                   trailing: sub[n] == 0 ? null : Text('${sub[n]}', style: theme.textTheme.labelLarge),
                   onTap: () => _open([...path, label(n)]),
                 ),

@@ -678,6 +678,21 @@ class _HomeScreenState extends State<HomeScreen> {
         spellings.putIfAbsent(k, () => {}).update(f[folder.length], (n) => n + 1, ifAbsent: () => 1);
       }
     }
+    // Anche le cartelle create su Drive ancora senza documenti dell'archivio.
+    for (final f in app.driveFolders) {
+      if (f.length <= folder.length) continue;
+      var match = true;
+      for (var i = 0; i < folder.length; i++) {
+        if (folderKey(f[i]) != folderKey(folder[i])) {
+          match = false;
+          break;
+        }
+      }
+      if (!match) continue;
+      final k = folderKey(f[folder.length]);
+      subfolders.putIfAbsent(k, () => 0);
+      spellings.putIfAbsent(k, () => {}).putIfAbsent(f[folder.length], () => 0);
+    }
     String label(String k) => spellings[k]!.entries.reduce((x, y) => x.value >= y.value ? x : y).key;
     final names = subfolders.keys.toList();
     // Anni e mesi dal più recente; il resto in ordine alfabetico.
