@@ -17,6 +17,7 @@ import 'package:pdf/widgets.dart' as pw;
 import 'package:pdfrx/pdfrx.dart'
     show PdfDocument, PdfImageExt, PdfPage, PdfPageRotation, PdfPageWithRotationExtension;
 
+import '../core/reading_order.dart';
 import '../core/formats.dart';
 import '../core/models.dart';
 import '../core/text_utils.dart' show cleanContent;
@@ -265,7 +266,9 @@ class Ingestor {
   }
 
   /// Rende una pagina come immagine PNG (larghezza [width] pixel).
-  Future<String?> renderPage(PdfPage page, {int width = 1600}) async {
+  /// 2000 pixel di larghezza (circa 240 dpi su un A4): i caratteri piccoli
+  /// di scontrini e note a piè di pagina si leggono molto meglio.
+  Future<String?> renderPage(PdfPage page, {int width = 2000}) async {
     final scale = width / page.width;
     final w = (page.width * scale).round();
     final h = (page.height * scale).round();
@@ -448,8 +451,16 @@ class Ingestor {
     return out;
   }
 
-  static String joinText(List<OcrPage> pages) =>
-      cleanContent(pages.map((p) => p.text.trim()).where((t) => t.isNotEmpty).join('\n\n'));
+  /// Il testo delle pagine, con le righe rimesse nell'ordine di lettura
+  /// (le cifre accanto alle loro scritte, anche su scontrini a colonne).
+  static String joinText(List<OcrPage> pages) => cleanContent(pages
+      .map((p) => p.lines.isEmpty
+          ? p.text.trim()
+          : orderedText([
+              for (final l in p.lines) (text: l.text, left: l.left, top: l.top, width: l.width, height: l.height),
+            ]))
+      .where((t) => t.isNotEmpty)
+      .join('\n\n'));
 
   /// Anteprima della prima pagina in PNG.
   Future<void> makeThumbnail(String pdfPath, String docId) async {

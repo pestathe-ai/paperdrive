@@ -285,7 +285,9 @@ String? _decide<T extends Matchable>(List<T> entities, String text, Guess? learn
   }
   if (bestUser != null) return bestUser.id;
   final known = learned != null && entities.any((e) => e.id == learned.label);
-  if (known && (bestStarter == null || learned.confidence >= 0.6)) return learned.label;
+  // Ciò che hai insegnato (i tuoi documenti) vale più delle regole
+  // predefinite appena è ragionevolmente sicuro.
+  if (known && (bestStarter == null || learned.confidence >= 0.5)) return learned.label;
   return bestStarter?.id;
 }
 
@@ -296,9 +298,21 @@ MatchResult computeMatches(Archive archive, Document doc, {Learner? classifier, 
   final learner = classifier;
   final tags = <String>{};
   final learnedTags = learner?.tags(text, meaning: meaning) ?? const <String>[];
+  // Tag usati sui documenti simili che hai sistemato: se una regola propone
+  // un tag che non hai mai messo su documenti come questo, non vale.
+  final nearby = learner?.tagsNearby(text, meaning: meaning);
   for (final t in archive.activeTags) {
     if (t.isInbox) continue;
-    if (ruleStrength(t, text) > 0 || learnedTags.contains(t.id)) tags.add(t.id);
+    if (learnedTags.contains(t.id)) {
+      tags.add(t.id);
+      continue;
+    }
+    final s = ruleStrength(t, text);
+    if (s <= 0) continue;
+    // Regole predefinite: servono almeno due parole chiave, non una sola.
+    if (t.id.startsWith('st-') && s < 0.75) continue;
+    if (nearby != null && !nearby.contains(t.id)) continue;
+    tags.add(t.id);
   }
   return MatchResult(
     tagIds: tags,
