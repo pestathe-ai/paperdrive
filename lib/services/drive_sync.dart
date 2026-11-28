@@ -284,6 +284,36 @@ class DriveSync {
     return (out, index);
   }
 
+  /// Tutte le cartelle dentro l'archivio (come percorsi), comprese quelle
+  /// vuote o create a mano su Drive. Non le cartelle di servizio
+  /// ("Da importare", "Backup indice", "Cestino").
+  Future<List<List<String>>> listFolderTree({required String? folderId}) => _withApi((api) async {
+        final root = folderId ?? await _ownFolder(api);
+        final skip = {folderKey(inboxFolderName), folderKey(backupFolderName), 'cestino', 'pdf-a'};
+        final out = <List<String>>[];
+        var level = <(String, List<String>)>[(root, const <String>[])];
+        for (var depth = 0; depth < 10 && level.isNotEmpty && out.length < 3000; depth++) {
+          final next = <(String, List<String>)>[];
+          for (var i = 0; i < level.length; i += 25) {
+            final chunk = level.sublist(i, i + 25 > level.length ? level.length : i + 25);
+            final byId = {for (final (id, p) in chunk) id: p};
+            final parents = chunk.map((e) => "'${_q(e.$1)}' in parents").join(' or ');
+            for (final f in await _listAll(api, "($parents) and mimeType = '$folderMime' and trashed = false")) {
+              final name = (f.name ?? '').trim();
+              if (f.id == null || name.isEmpty) continue;
+              final parent = (f.parents ?? const <String>[]).where(byId.containsKey).firstOrNull;
+              if (parent == null) continue;
+              if (depth == 0 && skip.contains(folderKey(name))) continue;
+              final path = [...byId[parent]!, name];
+              out.add(path);
+              next.add((f.id!, path));
+            }
+          }
+          level = next;
+        }
+        return out;
+      });
+
   /// Cartella delle copie giornaliere dell'indice.
   static const String backupFolderName = 'Backup indice';
 

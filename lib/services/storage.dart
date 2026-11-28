@@ -129,6 +129,21 @@ class Storage {
   File get _onDriveFile => File(p.join(root.path, 'ondrive.json'));
   File get _meaningFile => File(p.join(root.path, 'meanings.json'));
   File get _originalsFile => File(p.join(root.path, 'originals.json'));
+  File get _foldersFile => File(p.join(root.path, 'drive_folders.json'));
+
+  /// Le cartelle che esistono su Drive (anche vuote), come percorsi.
+  Future<List<List<String>>> loadDriveFolders() async {
+    try {
+      if (await _foldersFile.exists()) {
+        return [
+          for (final e in jsonDecode(await _foldersFile.readAsString()) as List) [for (final s in e as List) '$s'],
+        ];
+      }
+    } catch (_) {}
+    return const [];
+  }
+
+  Future<void> saveDriveFolders(List<List<String>> f) => _writeAtomic(_foldersFile, jsonEncode(f));
 
   /// File originali da eliminare dopo l'archiviazione: indirizzo → documenti.
   Future<Map<String, List<String>>> loadOriginals() async {
