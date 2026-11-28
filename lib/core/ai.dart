@@ -292,6 +292,7 @@ List<String> applyAiResult(
   bool retitle = true,
   bool keepType = false,
   bool newCategories = true,
+  bool useTags = true,
 }) {
   final changed = <String>[];
 
@@ -348,8 +349,9 @@ List<String> applyAiResult(
     }
   }
 
-  // Tag esistenti (mai crearne di nuovi).
-  for (final name in r.tags) {
+  // Tag esistenti (mai crearne di nuovi); quando l'archivio ha abbastanza
+  // esempi, i tag li decidono i tuoi documenti, non l'AI.
+  for (final name in useTags ? r.tags : const <String>[]) {
     final t = findByName(a.activeTags.where((t) => !t.isInbox), name);
     if (t != null && d.tagIds.add(t.id)) changed.add('tag');
   }

@@ -147,6 +147,15 @@ class Learner {
   Guess? type(String text, {Float32List? meaning}) => _vote(text, (e) => e.type, meaning: meaning);
   Guess? storagePath(String text, {Float32List? meaning}) => _vote(text, (e) => e.path, meaning: meaning);
 
+  /// I tag presenti sui documenti più simili (almeno 3 con somiglianza
+  /// ≥ 0,35), o null se i documenti simili sono troppo pochi per dirlo.
+  Set<String>? tagsNearby(String text, {Float32List? meaning}) {
+    if (trainedOn < _minTraining) return null;
+    final near = _neighbours(text, meaning: meaning).where((e) => e.$2 >= 0.35).toList();
+    if (near.length < 3) return null;
+    return {for (final (e, _) in near) ...e.tags};
+  }
+
   /// I tag che hanno almeno metà dei vicini (pesati) e almeno due esempi.
   List<String> tags(String text, {Float32List? meaning}) {
     if (trainedOn < _minTraining) return const [];

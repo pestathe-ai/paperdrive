@@ -489,7 +489,7 @@ class AppState extends ChangeNotifier {
       }
       AiResult? aiResult;
       final model = aiModel;
-      if (model != null && doc.content.trim().length >= 20) {
+      if (model != null && doc.content.trim().length >= 20 && !_sureWithoutAi(doc)) {
         busy = '$prefix${input.originalName}: l\'AI sta leggendo il documento…';
         notifyListeners();
         aiResult = await ai.analyze(model, buildAiPrompt(archive, doc));
@@ -537,6 +537,23 @@ class AppState extends ChangeNotifier {
     final c = NamedEntity(name: name.trim(), algorithm: MatchAlgorithm.auto);
     archive.correspondents[c.id] = c;
     return c;
+  }
+
+  /// I documenti che hai già sistemato bastano a decidere (categoria,
+  /// mittente e persona sicuri): l'AI non serve, e si risparmiano secondi.
+  bool _sureWithoutAi(Document doc) {
+    final c = classifier;
+    if (c == null || c.trainedOn < Learner.minTraining) return false;
+    final text = matchText(doc);
+    final type = c.type(text);
+    final sender = c.correspondent(text);
+    if (type == null || type.confidence < 0.65 || sender == null || sender.confidence < 0.65) return false;
+    if (archive.config.people.isNotEmpty &&
+        detectPerson(archive.config.people, doc.content) == null &&
+        personFromTaxCode(archive, doc) == null) {
+      return false;
+    }
+    return true;
   }
 
   void _prepare(Document doc, {MailItem? mailItem, int? asn, AiResult? ai, List<String>? folders, Float32List? meaning}) {
@@ -590,7 +607,8 @@ class AppState extends ChangeNotifier {
           keepType: trustLearned,
           // Nuove categorie dall'AI solo all'inizio, quando l'archivio non ha
           // ancora abbastanza esempi: poi si usano le tue.
-          newCategories: (classifier?.trainedOn ?? 0) < Learner.minTraining);
+          newCategories: (classifier?.trainedOn ?? 0) < Learner.minTraining,
+          useTags: (classifier?.trainedOn ?? 0) < Learner.minTraining);
     }
     fillAmount(doc, ai: ai?.amount);
     final title = autoTitle(archive, doc);
