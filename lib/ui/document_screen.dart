@@ -1,6 +1,7 @@
 import 'dart:io';
 
 import 'package:cross_file/cross_file.dart';
+import 'package:file_picker/file_picker.dart';
 import 'package:flutter/services.dart' show Clipboard, ClipboardData;
 import 'package:material_ui/material_ui.dart';
 
@@ -77,8 +78,34 @@ class _DocumentScreenState extends State<DocumentScreen> {
     }
   }
 
+  /// Salva il PDF sul telefono (es. nella cartella Download): Android
+  /// chiede dove metterlo. Se il file è solo su Drive, prima si scarica.
+  Future<void> download(AppState app, Document d) async {
+    final f = d.hasArchive ? await app.ensureArchive(d) : await app.ensureFile(d);
+    if (!mounted) return;
+    if (f == null || !await f.exists()) {
+      showMessage(context, 'File non disponibile: controlla la connessione e riprova');
+      return;
+    }
+    final name = '${drivePath(app.archive, d).$2}.pdf';
+    try {
+      final saved = await FilePicker.saveFile(
+        dialogTitle: 'Salva il documento',
+        fileName: name,
+        type: FileType.custom,
+        allowedExtensions: const ['pdf'],
+        bytes: await f.readAsBytes(),
+      );
+      if (mounted && saved != null) showMessage(context, 'Salvato: $name');
+    } catch (e) {
+      if (mounted) showMessage(context, 'Non riesco a salvarlo: $e');
+    }
+  }
+
   Future<void> menu(AppState app, Document d, String action) async {
     switch (action) {
+      case 'download':
+        await download(app, d);
       case 'share':
         await share(app, d);
       case 'share_arch':
@@ -188,6 +215,11 @@ class _DocumentScreenState extends State<DocumentScreen> {
                 icon: const Icon(Icons.done_all),
                 onPressed: () => menu(app, d, 'reviewed'),
               ),
+            IconButton(
+              tooltip: 'Scarica sul telefono',
+              icon: const Icon(Icons.download_outlined),
+              onPressed: () => download(app, d),
+            ),
             IconButton(
               tooltip: 'Condividi',
               icon: const Icon(Icons.share_outlined),
