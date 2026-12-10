@@ -236,7 +236,7 @@ class DriveSync {
         spaces: 'drive',
         pageSize: 1000,
         pageToken: token,
-        $fields: 'nextPageToken, files(id,name,parents,properties,version,mimeType,md5Checksum)',
+        $fields: 'nextPageToken, files(id,name,parents,properties,version,mimeType,md5Checksum,explicitlyTrashed)',
       );
       out.addAll(res.files ?? const <drive.File>[]);
       token = res.nextPageToken;
@@ -499,9 +499,10 @@ class DriveSync {
   }
 
   /// Toglie [id] se è vuota, poi prova con la cartella che la contiene.
-  Future<void> _trashIfEmptyUp(drive.DriveApi api, String id, String root) async {
+  Future<void> _trashIfEmptyUp(drive.DriveApi api, String id, String root, {Set<String> keep = const {}}) async {
     var cur = id;
     for (var depth = 0; depth < 12 && cur != root; depth++) {
+      if (keep.contains(cur)) return;
       final f = await api.files.get(cur, $fields: 'id,parents,trashed,mimeType') as drive.File;
       if (f.trashed == true || f.mimeType != folderMime) return;
       final inside = await api.files.list(
@@ -514,10 +515,28 @@ class DriveSync {
       final up = (f.parents ?? const []).firstOrNull;
       // Solo dentro l'archivio.
       if (up == null || !await _insideRoot(api, up, root)) return;
-      await api.files.update(drive.File()..trashed = true, cur, $fields: 'id');
+      // Segnata: se per sbaglio conteneva un file, il file si recupera.
+      await api.files.update(
+        drive.File()
+          ..trashed = true
+          ..properties = {'pdAutoTrashed': '1'},
+        cur,
+        $fields: 'id',
+      );
       _folders.removeWhere((_, v) => v == cur);
       cur = up;
     }
+  }
+
+  /// Il file sta in una cartella che l'app ha messo nel cestino da sola.
+  Future<bool> _inAutoTrashedFolder(drive.DriveApi api, drive.File f) async {
+    for (final p in f.parents ?? const <String>[]) {
+      try {
+        final folder = await api.files.get(p, $fields: 'id,properties,trashed') as drive.File;
+        if ((folder.properties ?? const {})['pdAutoTrashed'] == '1') return true;
+      } catch (_) {}
+    }
+    return false;
   }
 
   /// Mette nel cestino di Drive la cartella [path] dell'archivio, solo se è
@@ -795,6 +814,30 @@ class DriveSync {
             if (name == null || f.id == null || remoteFiles.containsKey(name)) continue;
             final d = merged.documents[docIdOfFile(name)];
             if (d == null || d.deleted || d.inTrash || !d.fileNames.contains(name)) continue;
+            // Finito nel cestino insieme a una cartella tolta dall'app (che
+            // la credeva vuota): non l'hai cancellato tu, si recupera.
+            if (f.explicitlyTrashed == false && await _inAutoTrashedFolder(api, f)) {
+              // Torna nella cartella principale (poi va al suo posto) e
+              // non conta come spostamento fatto da te.
+              await api.files.update(
+                drive.File()
+                  ..trashed = false
+                  ..properties = {'pdParent': root},
+                f.id!,
+                addParents: root,
+                removeParents: (f.parents ?? const <String>[]).join(','),
+                $fields: 'id',
+              );
+              remoteFiles[name] = _Remote(
+                f.id!,
+                f.name ?? name,
+                [root],
+                f.version,
+                true,
+                {...?f.properties, 'pdParent': root},
+              );
+              continue;
+            }
             // Spostato con "copia e cancella" (es. da computer): c'è una copia
             // con lo stesso nome? Allora è uno spostamento, non una cancellazione.
             // Vale solo una copia identica (stesso contenuto) che sta dentro
@@ -894,6 +937,9 @@ class DriveSync {
         }
       }
 
+      // Cartelle in cui questa sincronizzazione mette dei file: non si
+      // tolgono mai come "vuote" (Drive può mostrare i file nuovi in ritardo).
+      final placed = <String>{};
       final plan = planFiles(
         merged,
         localFiles: await storage.localFileNames(),
@@ -919,6 +965,7 @@ class DriveSync {
           $fields: 'id',
         );
         remoteFiles[name] = _Remote(created.id!, driveName, [parent], null, true);
+        placed.add(parent);
         uploaded++;
       }
 
@@ -977,7 +1024,10 @@ class DriveSync {
                 removeParents: moved && r.parents.isNotEmpty ? r.parents.join(',') : null,
                 $fields: 'id',
               );
-              if (moved) leftBehind.addAll(r.parents.where((p) => p != root));
+              if (moved) {
+                leftBehind.addAll(r.parents.where((p) => p != root));
+                placed.add(parent);
+              }
               organized++;
             } on drive.DetailedApiRequestError catch (e) {
               // File di un'altra persona che non posso spostare: resta dov'è.
@@ -990,9 +1040,15 @@ class DriveSync {
       // Cartelle rimaste vuote dopo gli spostamenti: nel cestino di Drive,
       // risalendo finché la cartella sopra è vuota (mai la cartella
       // principale dell'archivio, mai una cartella con dentro altro).
+      // Cartelle che contengono ancora file noti all'inizio della
+      // sincronizzazione (e non spostati): non sono vuote.
+      final stillUsed = <String>{...placed};
+      for (final f in remoteFiles.values) {
+        stillUsed.addAll(f.parents);
+      }
       for (final id in leftBehind) {
         try {
-          await _trashIfEmptyUp(api, id, root);
+          await _trashIfEmptyUp(api, id, root, keep: stillUsed);
         } catch (_) {
           // Una cartella che non si riesce a controllare resta.
         }

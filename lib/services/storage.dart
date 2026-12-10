@@ -39,6 +39,9 @@ class Settings {
   /// Passaggio alle cartelle "prima la persona" già fatto.
   bool personFirst = false;
 
+  /// Recupero (una volta) dei documenti finiti nel cestino per errore.
+  bool restoredAutoTrash = false;
+
   /// Somiglianza per significato (rete neurale EmbeddingGemma) installata e attiva.
   bool meaningEnabled = false;
 
@@ -78,6 +81,7 @@ class Settings {
         'neverAsk': neverAsk,
         'repair': lastRepair,
         'personFirst': personFirst,
+        'restAT': restoredAutoTrash,
       };
 
   static Settings fromJson(Map<String, dynamic> j) => Settings()
@@ -102,7 +106,8 @@ class Settings {
     ..keepFilesLocal = j['keepLocal'] as bool? ?? false
     ..neverAsk = j['neverAsk'] as bool? ?? false
     ..lastRepair = (j['repair'] as num?)?.toInt()
-    ..personFirst = j['personFirst'] as bool? ?? false;
+    ..personFirst = j['personFirst'] as bool? ?? false
+    ..restoredAutoTrash = j['restAT'] as bool? ?? false;
 }
 
 /// File sul telefono: indice, impostazioni, PDF e anteprime.

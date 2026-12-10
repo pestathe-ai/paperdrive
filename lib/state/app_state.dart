@@ -146,6 +146,25 @@ class AppState extends ChangeNotifier {
       if (d.amount == null && !d.amountEdited && fillAmount(d)) amounts++;
     }
     if (fixPersonInPaths(archive) > 0) amounts++;
+    // Versioni dal 5 novembre: un documento ancora da sistemare poteva finire
+    // nel cestino perché l'app toglieva da Drive una cartella che credeva
+    // vuota. Quelli finiti lì così (e non ancora esaminati) tornano al loro posto.
+    if (!settings.restoredAutoTrash) {
+      final inbox = archive.inboxTags.map((t) => t.id).toSet();
+      final since = DateTime(2026, 11, 5).millisecondsSinceEpoch;
+      for (final d in archive.documents.values) {
+        if (d.deleted || !d.inTrash || (d.trashedAt ?? 0) < since || !d.tagIds.any(inbox.contains)) continue;
+        if (d.history.isEmpty || !d.history.last.text.contains('cancellato su Google Drive')) continue;
+        d
+          ..inTrash = false
+          ..trashedAt = null
+          ..log('Recuperato dal cestino: ci era finito per errore')
+          ..touch();
+        amounts++;
+      }
+      settings.restoredAutoTrash = true;
+      await storage.saveSettings(settings);
+    }
     if (retireEmptyLearnedPaths(archive) > 0) amounts++;
     if (amounts > 0) await storage.saveArchive(archive);
     await storage.clearTmp(all: true);
