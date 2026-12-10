@@ -135,6 +135,22 @@ class Storage {
   File get _meaningFile => File(p.join(root.path, 'meanings.json'));
   File get _originalsFile => File(p.join(root.path, 'originals.json'));
   File get _foldersFile => File(p.join(root.path, 'drive_folders.json'));
+  File get _queueFile => File(p.join(root.path, 'queue.json'));
+
+  /// File in attesa di essere archiviati: stanno qui (non nella cache), così
+  /// se l'app si chiude a metà non si perdono e si riprendono alla riapertura.
+  String get queueDir => p.join(root.path, 'queue');
+
+  Future<List<Map<String, dynamic>>> loadQueue() async {
+    try {
+      if (await _queueFile.exists()) {
+        return [for (final e in jsonDecode(await _queueFile.readAsString()) as List) (e as Map).cast<String, dynamic>()];
+      }
+    } catch (_) {}
+    return [];
+  }
+
+  Future<void> saveQueue(List<Map<String, dynamic>> q) => _writeAtomic(_queueFile, jsonEncode(q));
 
   /// Le cartelle che esistono su Drive (anche vuote), come percorsi.
   Future<List<List<String>>> loadDriveFolders() async {

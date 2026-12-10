@@ -3,6 +3,7 @@ import 'dart:io';
 import 'dart:isolate';
 import 'dart:typed_data';
 
+import 'package:path/path.dart' as p;
 import 'package:file_picker/file_picker.dart' show FilePicker, FileType;
 import 'package:enough_mail/enough_mail.dart' show ContentDisposition, MimeMessage;
 import 'package:material_ui/material_ui.dart';
@@ -227,6 +228,12 @@ class AppState extends ChangeNotifier {
 
   Future<void> _startup() async {
     unawaited(retrain());
+    // Documenti rimasti in coda l'ultima volta (app chiusa a metà).
+    if ((await storage.loadQueue()).isNotEmpty) {
+      unawaited(processQueue().then((m) {
+        if (m.isNotEmpty) shareResults.value = m;
+      }));
+    }
     if (settings.meaningEnabled) {
       // I documenti arrivati da altri telefoni (o da Drive) non hanno ancora
       // il vettore: si calcola con calma dopo l'avvio.
@@ -1448,32 +1455,91 @@ class AppState extends ChangeNotifier {
   /// alla volta, e ricorda da quale originale viene ogni documento: se
   /// attivato, l'originale si elimina quando il documento è su Drive.
   Future<List<String>> _importCopies(List<(String, String, String?)> files, {required DocSource source}) async {
-    final messages = <String>[];
-    final originals = settings.deleteOriginals ? await storage.loadOriginals() : <String, List<String>>{};
+    // Prima di tutto i file vanno nella coda sul telefono: se l'app viene
+    // chiusa mentre li legge, alla riapertura si riprendono da lì.
+    final queue = await storage.loadQueue();
+    await Directory(storage.queueDir).create(recursive: true);
     for (final (path, name, uri) in files) {
+      final dest = p.join(storage.queueDir, '${newId()}${p.extension(name)}');
       try {
-        final bytes = await File(path).readAsBytes();
-        final before = archive.documents.keys.toSet();
-        final staged = await _stage(name, bytes, source: source);
-        messages.addAll(await _ingestAll(staged));
-        if (uri != null && settings.deleteOriginals) {
-          final ids = archive.documents.keys.where((k) => !before.contains(k)).toList();
-          // Già in archivio (duplicato): conta il documento che c'era.
-          if (ids.isEmpty) {
-            final dup = archive.duplicateOf(Ingestor.checksumOf(bytes));
-            if (dup != null) ids.add(dup.id);
+        try {
+          await File(path).rename(dest);
+        } catch (_) {
+          await File(path).copy(dest);
+          await File(path).delete();
+        }
+        queue.add({'p': dest, 'n': name, 'u': uri, 's': source.name, 'a': 0});
+      } catch (_) {}
+    }
+    await storage.saveQueue(queue);
+    queued = queue.length;
+    notifyListeners();
+    return processQueue();
+  }
+
+  /// Documenti in coda, non ancora letti e archiviati.
+  int queued = 0;
+  Future<List<String>>? _queueRun;
+
+  /// Archivia i file in coda, uno alla volta (anche quelli rimasti da una
+  /// volta in cui l'app è stata chiusa a metà).
+  Future<List<String>> processQueue() => _queueRun ??= _runQueue().whenComplete(() => _queueRun = null);
+
+  Future<List<String>> _runQueue() async {
+    final messages = <String>[];
+    while (true) {
+      final queue = await storage.loadQueue();
+      queued = queue.length;
+      notifyListeners();
+      if (queue.isEmpty || readOnly) break;
+      final item = queue.first;
+      final path = '${item['p']}';
+      final name = '${item['n']}';
+      final uri = item['u'] as String?;
+      final source = DocSource.values.where((s) => s.name == item['s']).firstOrNull ?? DocSource.share;
+      // Un file che ha già fatto chiudere l'app 3 volte non si riprova.
+      final attempts = (item['a'] as num?)?.toInt() ?? 0;
+      item['a'] = attempts + 1;
+      await storage.saveQueue(queue);
+      try {
+        if (attempts >= 3) {
+          messages.add('$name: non riesco a leggerlo, saltato');
+        } else if (!await File(path).exists()) {
+          messages.add('$name: file non più disponibile');
+        } else {
+          final bytes = await File(path).readAsBytes();
+          final before = archive.documents.keys.toSet();
+          final staged = await _stage(name, bytes, source: source);
+          messages.addAll(await _ingestAll(staged));
+          // Salvato subito: da qui il documento non si perde più.
+          await storage.saveArchive(archive);
+          if (uri != null && settings.deleteOriginals) {
+            final ids = archive.documents.keys.where((k) => !before.contains(k)).toList();
+            // Già in archivio (duplicato): conta il documento che c'era.
+            if (ids.isEmpty) {
+              final dup = archive.duplicateOf(Ingestor.checksumOf(bytes));
+              if (dup != null) ids.add(dup.id);
+            }
+            if (ids.isNotEmpty) {
+              final originals = await storage.loadOriginals();
+              originals[uri] = ids;
+              await storage.saveOriginals(originals);
+            }
           }
-          if (ids.isNotEmpty) originals[uri] = ids;
         }
       } catch (e) {
         messages.add('$name: $e');
       } finally {
+        final now = await storage.loadQueue();
+        now.removeWhere((e) => e['p'] == path);
+        await storage.saveQueue(now);
         try {
           await File(path).delete();
         } catch (_) {}
       }
     }
-    if (settings.deleteOriginals) await storage.saveOriginals(originals);
+    queued = 0;
+    notifyListeners();
     return messages;
   }
 
