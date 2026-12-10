@@ -623,6 +623,14 @@ class _HomeScreenState extends State<HomeScreen> {
         );
 
   Widget _toFix(AppState app, List<(Document, DocQuestion?)> items) {
+    if (items.isEmpty && app.queued > 0) {
+      return EmptyState(
+        icon: Icons.hourglass_top,
+        text: app.queued == 1
+            ? '1 documento in coda: lo sto leggendo.\nSe chiudi l\'app, riprende alla riapertura.'
+            : '${app.queued} documenti in coda: li sto leggendo.\nSe chiudi l\'app, riprendono alla riapertura.',
+      );
+    }
     if (items.isEmpty) {
       return const EmptyState(
         icon: Icons.task_alt,
@@ -632,6 +640,14 @@ class _HomeScreenState extends State<HomeScreen> {
     return ListView(
       padding: const EdgeInsets.fromLTRB(12, 4, 12, 96),
       children: [
+        if (app.queued > 0)
+          ListTile(
+            dense: true,
+            contentPadding: EdgeInsets.zero,
+            leading: const SizedBox(width: 20, height: 20, child: CircularProgressIndicator(strokeWidth: 2)),
+            title: Text(app.queued == 1 ? '1 documento in coda' : '${app.queued} documenti in coda'),
+            subtitle: const Text('Se chiudi l\'app, la lettura riprende alla riapertura'),
+          ),
         Row(
           children: [
             Expanded(
