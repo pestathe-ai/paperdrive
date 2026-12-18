@@ -1193,11 +1193,11 @@ class AppState extends ChangeNotifier {
       for (final d in archive.documents.values) d.fileName: d.primaryFile,
     };
     // I documenti da pagare restano sul telefono.
-    final keep = {for (final d in archive.documents.values) if (d.toPay) ...d.fileNames};
+    final payKeep = {for (final d in archive.documents.values) if (d.toPay) ...d.fileNames};
     for (final name in await storage.localFileNames()) {
       // Si toglie se è su Drive, o se su Drive c'è la sua versione PDF/A.
       final onCloud = onDrive.contains(name) || onDrive.contains(primaries[name] ?? '');
-      if (!onCloud || keep.contains(name)) continue; // non ancora caricato: si tiene
+      if (!onCloud || payKeep.contains(name)) continue; // non ancora caricato: si tiene
       final opened = _opened[name];
       if (!force && opened != null && opened.isAfter(recent)) continue;
       final f = storage.docFile(name);
