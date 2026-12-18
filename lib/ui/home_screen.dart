@@ -91,12 +91,44 @@ class _HomeScreenState extends State<HomeScreen> {
     });
   }
 
-  Future<void> add(bool scan) async {
+  /// [toPay]: i documenti aggiunti vanno subito in "Da pagare".
+  Future<void> add(bool scan, {bool toPay = false}) async {
     final app = AppScope.read(context);
+    final before = app.archive.documents.keys.toSet();
     try {
       final msgs = scan ? await app.scanDocument() : await app.importFiles();
-      if (!mounted || msgs.isEmpty) return;
-      showMessage(context, msgs.length == 1 ? msgs.first : msgs.join('\n'));
+      final added = [
+        for (final d in app.archive.activeDocuments)
+          if (!before.contains(d.id)) d,
+      ];
+      if (toPay) {
+        for (final d in added) {
+          app.setToPay(d, true);
+        }
+      }
+      if (!mounted) return;
+      if (toPay && added.isNotEmpty) {
+        setState(() => tab = 3);
+        showMessage(context, added.length == 1 ? 'In "Da pagare"' : '${added.length} documenti in "Da pagare"');
+        return;
+      }
+      if (msgs.isEmpty && added.isEmpty) return;
+      // Dopo una scansione: un tocco per metterlo in "Da pagare".
+      ScaffoldMessenger.of(context).showSnackBar(SnackBar(
+        content: Text(msgs.isEmpty ? 'Aggiunto' : (msgs.length == 1 ? msgs.first : msgs.join('\n'))),
+        duration: const Duration(seconds: 6),
+        action: added.isEmpty || app.readOnly
+            ? null
+            : SnackBarAction(
+                label: 'Da pagare',
+                onPressed: () {
+                  for (final d in added) {
+                    app.setToPay(d, true);
+                  }
+                  if (mounted) setState(() => tab = 3);
+                },
+              ),
+      ));
     } catch (e) {
       if (mounted) showMessage(context, 'Errore: $e');
     }
@@ -117,6 +149,15 @@ class _HomeScreenState extends State<HomeScreen> {
               onTap: () {
                 Navigator.pop(c);
                 add(true);
+              },
+            ),
+            ListTile(
+              leading: const Icon(Icons.payments_outlined),
+              title: const Text('Scansiona un documento da pagare'),
+              subtitle: const Text('Resta sul telefono in "Da pagare" finché non lo paghi'),
+              onTap: () {
+                Navigator.pop(c);
+                add(true, toPay: true);
               },
             ),
             ListTile(

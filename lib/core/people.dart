@@ -233,25 +233,63 @@ final RegExp _taxCode = RegExp(r'\b[A-Z]{6}[0-9LMNPQRSTUV]{2}[A-Z][0-9LMNPQRSTUV
 /// I codici fiscali scritti nel testo (es. "C.F. Cliente" sugli scontrini).
 Set<String> taxCodes(String text) => {for (final m in _taxCode.allMatches(text.toUpperCase())) m[0]!};
 
-/// La persona a cui appartiene un codice fiscale del documento, imparata
-/// dai documenti in cui la persona l'hai indicata tu (o l'app l'ha
-/// riconosciuta per nome): lo scontrino della farmacia con il tuo codice
-/// fiscale è tuo anche se il nome non c'è.
-String? personFromTaxCode(Archive a, Document d) {
-  final codes = taxCodes(d.content);
-  if (codes.isEmpty) return null;
-  final votes = <String, int>{};
+final RegExp _holderLabel = RegExp(
+  r'(cliente|assistito|paziente|intestatari|beneficiari|dichiarante|contribuente|alunn|studente|titolare|cognome e nome|nominativo)',
+  caseSensitive: false,
+);
+
+/// Di chi è ogni codice fiscale: scritto da te tra gli alias della persona,
+/// oppure imparato dai documenti in cui la persona è indicata (vince chi
+/// compare con quel codice in più della metà dei documenti: il codice di un
+/// medico, che compare con pazienti diversi, non appartiene a nessuno).
+Map<String, String> knownTaxCodes(Archive a, {String? exceptDoc}) {
+  final out = <String, String>{};
+  for (final p in a.config.people) {
+    for (final alias in [p.name, ...p.aliases]) {
+      for (final c in taxCodes(alias)) {
+        out[c] = p.name;
+      }
+    }
+  }
+  final votes = <String, Map<String, int>>{};
   for (final o in a.activeDocuments) {
-    if (o.id == d.id || o.inTrash) continue;
+    if (o.id == exceptDoc || o.inTrash) continue;
     final who = o.customFields[personFieldId] ?? '';
     if (who.isEmpty) continue;
-    if (taxCodes(o.content).any(codes.contains)) votes[who] = (votes[who] ?? 0) + 1;
+    for (final c in taxCodes(o.content)) {
+      final v = votes.putIfAbsent(c, () => {});
+      v[who] = (v[who] ?? 0) + 1;
+    }
   }
-  if (votes.isEmpty) return null;
-  final best = votes.entries.reduce((x, y) => x.value >= y.value ? x : y);
-  // Se lo stesso codice compare con persone diverse, decide la maggioranza netta.
-  final total = votes.values.fold(0, (s, v) => s + v);
-  return best.value * 2 > total ? best.key : null;
+  for (final e in votes.entries) {
+    if (out.containsKey(e.key)) continue;
+    final best = e.value.entries.reduce((x, y) => x.value >= y.value ? x : y);
+    final total = e.value.values.fold(0, (s, v) => s + v);
+    if (best.value * 2 > total) out[e.key] = best.key;
+  }
+  return out;
+}
+
+/// La persona del documento secondo i codici fiscali che l'app conosce già
+/// (lo scontrino della farmacia con il tuo codice fiscale è tuo anche se il
+/// nome non c'è). Con più persone nel documento vale il codice scritto
+/// accanto a "Cliente", "Assistito", "Intestatario"… ; se non si capisce,
+/// null (decidono il nome o l'AI).
+String? personFromTaxCode(Archive a, Document d) {
+  final text = d.content.toUpperCase();
+  final codes = taxCodes(text);
+  if (codes.isEmpty) return null;
+  final known = knownTaxCodes(a, exceptDoc: d.id);
+  final owners = {for (final c in codes) if (known[c] != null) c: known[c]!};
+  if (owners.isEmpty) return null;
+  final people = owners.values.toSet();
+  if (people.length == 1) return people.first;
+  for (final e in owners.entries) {
+    final at = text.indexOf(e.key);
+    final before = text.substring(at < 60 ? 0 : at - 60, at);
+    if (_holderLabel.hasMatch(before)) return e.value;
+  }
+  return null;
 }
 
 bool applyPeople(Archive a, Document d, {String? aiPerson, String? aiSpecialty, String? aiHealthKind}) {
@@ -275,7 +313,9 @@ bool applyPeople(Archive a, Document d, {String? aiPerson, String? aiSpecialty, 
       }
     }
   }
-  setField(personFieldId, (detectPerson(people, d.content) ?? fromAi)?.name ?? personFromTaxCode(a, d));
+  // Prima i codici fiscali che l'app conosce già (i più sicuri), poi il
+  // nome scritto nel documento, poi l'AI.
+  setField(personFieldId, personFromTaxCode(a, d) ?? (detectPerson(people, d.content) ?? fromAi)?.name);
 
   if (d.typeId != healthTypeId && d.storagePathId == healthPathId) {
     d.storagePathId = null;
