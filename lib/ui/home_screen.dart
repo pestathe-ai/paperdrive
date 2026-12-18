@@ -1,6 +1,7 @@
 import 'package:material_ui/material_ui.dart';
 
-import '../core/assistant.dart' show DocQuestion;
+import '../core/amounts.dart' show amountFor;
+import '../core/assistant.dart' show DocQuestion, euro;
 import '../core/models.dart';
 import '../core/organize.dart' show drivePath;
 import '../core/search.dart' show snippet;
@@ -34,7 +35,7 @@ class _HomeScreenState extends State<HomeScreen> {
   final searchCtrl = TextEditingController();
   final Set<String> selected = {};
 
-  /// Scheda: 0 Da sistemare, 1 Archivio (a cartelle), 2 Recenti.
+  /// Scheda: 0 Da sistemare, 3 Da pagare, 1 Archivio (a cartelle), 2 Recenti.
   int? tab;
 
   /// Cartella aperta nell'archivio.
@@ -245,7 +246,11 @@ class _HomeScreenState extends State<HomeScreen> {
     if (!app.ready) {
       return const Scaffold(body: Center(child: CircularProgressIndicator()));
     }
-    final docs = app.query(filter);
+    var docs = app.query(filter);
+    // Recenti: dal più nuovo caricato (non per data del documento).
+    if (tab == 2 && filter.isEmpty && activeViewId == null) {
+      docs = [...docs]..sort((x, y) => y.added.compareTo(x.added));
+    }
     final selecting = selected.isNotEmpty;
     final views = app.archive.activeViews.where((v) => v.showOnHome).toList();
     final toFix = app.toReview;
@@ -450,7 +455,7 @@ class _HomeScreenState extends State<HomeScreen> {
                 ],
               ),
             ),
-            if (!searching) _tabs(app, toFix.length),
+            if (!searching) _tabs(app, toFix.length, app.toPay.length),
             if (searching || tab == 2)
               SizedBox(
                 height: 48,
@@ -471,7 +476,9 @@ class _HomeScreenState extends State<HomeScreen> {
                   ? _list(app, docs)
                   : tab == 0
                       ? _toFix(app, toFix)
-                      : _archive(app),
+                      : tab == 3
+                          ? _toPay(app)
+                          : _archive(app),
             ),
           ],
         ),
@@ -561,7 +568,7 @@ class _HomeScreenState extends State<HomeScreen> {
     );
   }
 
-  Widget _tabs(AppState app, int toFix) => Padding(
+  Widget _tabs(AppState app, int toFix, int toPay) => Padding(
         padding: const EdgeInsets.fromLTRB(12, 4, 12, 4),
         child: SizedBox(
           width: double.infinity,
@@ -576,6 +583,16 @@ class _HomeScreenState extends State<HomeScreen> {
                   backgroundColor: brandOrange,
                   offset: const Offset(14, -6),
                   child: const Text('Da sistemare'),
+                ),
+              ),
+              ButtonSegment(
+                value: 3,
+                label: Badge(
+                  isLabelVisible: toPay > 0,
+                  label: Text('$toPay'),
+                  backgroundColor: brandRed,
+                  offset: const Offset(14, -6),
+                  child: const Text('Da pagare'),
                 ),
               ),
               const ButtonSegment(value: 1, label: Text('Archivio')),
@@ -621,6 +638,63 @@ class _HomeScreenState extends State<HomeScreen> {
             return _docTile(app, docs[i - 1]);
           },
         );
+
+  /// Documenti da pagare: restano qui (e solo sul telefono) finché non li
+  /// segni come pagati; poi vanno su Drive nella cartella giusta.
+  Widget _toPay(AppState app) {
+    final items = app.toPay;
+    final theme = Theme.of(context);
+    if (items.isEmpty) {
+      return const EmptyState(
+        icon: Icons.payments_outlined,
+        text: 'Niente da pagare.\nApri un documento e tocca "Da pagare": resta qui finché non lo paghi.',
+      );
+    }
+    final today = DateTime.now();
+    final day0 = DateTime(today.year, today.month, today.day);
+    final total = items.map(amountFor).whereType<double>().fold(0.0, (s, v) => s + v);
+    return ListView(
+      padding: const EdgeInsets.fromLTRB(12, 4, 12, 96),
+      children: [
+        Text(
+          '${items.length == 1 ? '1 documento' : '${items.length} documenti'} da pagare'
+          '${total > 0 ? ' · ${euro(total)}' : ''}',
+          style: theme.textTheme.labelMedium,
+        ),
+        const SizedBox(height: 4),
+        for (final d in items)
+          Card(
+            child: ListTile(
+              leading: DocThumb(d),
+              title: Text(d.title, maxLines: 2, overflow: TextOverflow.ellipsis),
+              subtitle: Text(
+                ([
+                  if (d.dueDate != null)
+                    d.dueDate!.isBefore(day0)
+                        ? 'Scaduto il ${formatDate(d.dueDate!)}'
+                        : 'Scade il ${formatDate(d.dueDate!)}',
+                  if (amountFor(d) != null) euro(amountFor(d)!),
+                ].join(' · ')).replaceFirst(RegExp(r'^$'), 'Senza scadenza'),
+                style: TextStyle(
+                  color: d.dueDate != null && d.dueDate!.isBefore(day0) ? theme.colorScheme.error : null,
+                  fontWeight: d.dueDate != null && d.dueDate!.isBefore(day0) ? FontWeight.w700 : null,
+                ),
+              ),
+              trailing: app.readOnly
+                  ? null
+                  : FilledButton.tonal(
+                      onPressed: () {
+                        app.setToPay(d, false);
+                        showMessage(context, 'Pagato: ora lo archivio su Drive');
+                      },
+                      child: const Text('Pagato'),
+                    ),
+              onTap: () => Navigator.push(context, MaterialPageRoute(builder: (_) => DocumentScreen(docId: d.id))),
+            ),
+          ),
+      ],
+    );
+  }
 
   Widget _toFix(AppState app, List<(Document, DocQuestion?)> items) {
     if (items.isEmpty && app.queued > 0) {
@@ -675,7 +749,7 @@ class _HomeScreenState extends State<HomeScreen> {
     final subfolders = <String, int>{};
     final spellings = <String, Map<String, int>>{};
     final here = <Document>[];
-    for (final d in a.activeDocuments) {
+    for (final d in a.activeDocuments.where((d) => !d.toPay)) {
       final (f, _) = drivePath(a, d);
       if (f.length < folder.length) continue;
       var match = true;
@@ -834,8 +908,16 @@ class _HomeScreenState extends State<HomeScreen> {
         danger: true,
       );
       if (!ok) return;
-      final n = await app.deleteFolder(path);
-      if (mounted) showMessage(context, 'Cartella eliminata ($n documenti nel cestino)');
+      final (n, removed) = await app.deleteFolder(path);
+      if (mounted) {
+        showMessage(
+          context,
+          removed || !app.settings.driveEnabled
+              ? 'Cartella eliminata ($n documenti nel cestino)'
+              : '$n documenti nel cestino. Su Drive la cartella è rimasta: contiene file che non sono '
+                  'documenti dell\'archivio (o Drive non ha ancora aggiornato; riprovo alla prossima sincronizzazione).',
+        );
+      }
     } else if (a == 'move') {
       final to = await pickFolder(context, app);
       if (to == null || !mounted) return;

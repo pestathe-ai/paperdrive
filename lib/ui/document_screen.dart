@@ -463,6 +463,41 @@ class _DocumentScreenState extends State<DocumentScreen> {
           trailing: const Icon(Icons.edit_outlined, size: 20),
           onTap: app.readOnly ? null : () => editAmount(context, app, d),
         ),
+        SwitchListTile(
+          contentPadding: EdgeInsets.zero,
+          secondary: Icon(Icons.payments_outlined, color: d.toPay ? brandRed : null),
+          title: const Text('Da pagare'),
+          subtitle: Text(d.toPay
+              ? 'Resta sul telefono, nella sezione "Da pagare", finché non lo paghi'
+              : d.paidAt != null
+                  ? 'Pagato il ${formatDate(DateTime.fromMillisecondsSinceEpoch(d.paidAt!))}'
+                  : 'Tienilo da parte finché non è pagato, poi va su Drive'),
+          value: d.toPay,
+          onChanged: app.readOnly ? null : (v) => app.setToPay(d, v),
+        ),
+        if (d.toPay)
+          ListTile(
+            contentPadding: EdgeInsets.zero,
+            leading: const Icon(Icons.event_outlined),
+            title: const Text('Scadenza'),
+            subtitle: Text(d.dueDate == null ? 'Nessuna · tocca per scriverla' : formatDate(d.dueDate!)),
+            onTap: app.readOnly
+                ? null
+                : () async {
+                    final now = DateTime.now();
+                    final picked = await showDatePicker(
+                      context: context,
+                      initialDate: d.dueDate ?? now,
+                      firstDate: DateTime(now.year - 2),
+                      lastDate: DateTime(now.year + 5),
+                    );
+                    if (picked == null) return;
+                    d
+                      ..dueDate = picked
+                      ..touch();
+                    app.saveDocument(d);
+                  },
+          ),
         ListTile(
           contentPadding: EdgeInsets.zero,
           leading: const Icon(Icons.numbers),

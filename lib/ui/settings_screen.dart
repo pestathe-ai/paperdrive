@@ -446,6 +446,17 @@ class _SettingsScreenState extends State<SettingsScreen> {
             },
           ),
           SwitchListTile(
+            secondary: const Icon(Icons.task_alt),
+            title: const Text('Archivia da solo quando è sicura'),
+            subtitle: const Text('Se categoria, mittente, persona e cartella vengono dai documenti che hai già '
+                'sistemato, il documento si archivia senza chiederti l\'ok. Lo trovi comunque in "Recenti".'),
+            value: s.autoFile,
+            onChanged: (v) {
+              s.autoFile = v;
+              app.saveSettings();
+            },
+          ),
+          SwitchListTile(
             secondary: const Icon(Icons.auto_delete_outlined),
             title: const Text('Elimina l\'originale dal telefono'),
             subtitle: const Text('Dopo che il documento è arrivato su Drive, il file che avevi importato '

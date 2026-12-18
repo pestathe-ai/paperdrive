@@ -6,6 +6,7 @@ import 'package:paperdrive/core/drive_learning.dart';
 import 'package:paperdrive/core/import_hint.dart';
 import 'package:paperdrive/core/models.dart';
 import 'package:paperdrive/core/organize.dart';
+import 'package:paperdrive/core/payments.dart';
 import 'package:paperdrive/core/people.dart';
 import 'package:paperdrive/core/sync_merge.dart';
 import 'package:paperdrive/core/workflows.dart';
@@ -256,5 +257,25 @@ void main() {
     a.documents[d.id] = d;
     applyPeople(a, d);
     expect(d.customFields[personFieldId], 'Domenico');
+  });
+
+  test('scadenza letta dal documento da pagare', () {
+    expect(dueDateOf('Avviso di pagamento. Da pagare entro il 15/01/2027 importo 80,00'), DateTime(2027, 1, 15));
+    expect(dueDateOf('Bolletta luce scadenza 31-12-2026'), DateTime(2026, 12, 31));
+    expect(dueDateOf('nessuna data qui'), isNull);
+  });
+
+  test('un documento da pagare non va su Drive finché non è pagato', () {
+    final a = Archive();
+    final d = Document(id: 'abc', title: 'Bolletta', content: 'scadenza 31/12/2026');
+    a.documents[d.id] = d;
+    markToPay(d);
+    expect(d.dueDate, DateTime(2026, 12, 31));
+    var plan = planFiles(a, localFiles: {'abc.pdf'}, remoteFiles: <String>{});
+    expect(plan.upload, isEmpty);
+    expect(plan.deleteLocal, isEmpty);
+    markPaid(d);
+    plan = planFiles(a, localFiles: {'abc.pdf'}, remoteFiles: <String>{});
+    expect(plan.upload, ['abc.pdf']);
   });
 }
