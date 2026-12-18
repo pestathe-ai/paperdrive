@@ -278,4 +278,29 @@ void main() {
     plan = planFiles(a, localFiles: {'abc.pdf'}, remoteFiles: <String>{});
     expect(plan.upload, ['abc.pdf']);
   });
+
+  test('il codice fiscale conosciuto vince sul nome scritto nel documento', () {
+    final a = Archive.starter();
+    a.config.people
+      ..add(Person(name: 'Davide'))
+      ..add(Person(name: 'Elena'));
+    ensurePeopleEntities(a);
+    a.documents['o'] = Document(id: 'o', title: 'x', content: 'Assistito RSSNNI20A41H501X visita')
+      ..customFields[personFieldId] = 'Elena';
+    // Il nome del genitore compare, ma il codice fiscale è di Elena.
+    final d = Document(title: 'Ricetta', content: 'Davide (genitore) Assistito RSSNNI20A41H501X');
+    a.documents[d.id] = d;
+    applyPeople(a, d);
+    expect(d.customFields[personFieldId], 'Elena');
+  });
+
+  test('con più codici conosciuti vale quello accanto a "Cliente"', () {
+    final a = Archive.starter();
+    a.config.people
+      ..add(Person(name: 'Davide', aliases: ['RSSMRA80A01H501U']))
+      ..add(Person(name: 'Elena', aliases: ['RSSNNI20A41H501X']));
+    final d = Document(title: 'x', content: 'Medico RSSMRA80A01H501U\nC.F. Cliente RSSNNI20A41H501X');
+    a.documents[d.id] = d;
+    expect(personFromTaxCode(a, d), 'Elena');
+  });
 }
