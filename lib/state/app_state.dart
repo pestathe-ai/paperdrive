@@ -24,6 +24,7 @@ import '../core/matching.dart';
 import '../core/meaning.dart';
 import '../core/models.dart';
 import '../core/organize.dart';
+import '../core/payments.dart';
 import '../core/people.dart';
 import '../core/starter.dart';
 import '../core/search.dart';
@@ -565,6 +566,23 @@ class AppState extends ChangeNotifier {
     return c;
   }
 
+  /// Si può archiviare senza chiedere: categoria e mittente imparati con
+  /// sicurezza e coincidenti con quelli scelti, persona trovata (se servono
+  /// persone), nessun dubbio sulla cartella.
+  bool _sureToFile(Document doc, Float32List? meaning) {
+    final c = classifier;
+    if (c == null || c.trainedOn < Learner.minTraining) return false;
+    if (doc.suggestedPathId != null || doc.typeId == null) return false;
+    final text = matchText(doc);
+    final type = c.type(text, meaning: meaning);
+    if (type == null || type.confidence < 0.65 || type.label != doc.typeId) return false;
+    final sender = c.correspondent(text);
+    if (sender == null || sender.confidence < 0.6 || sender.label != doc.correspondentId) return false;
+    final shared = archive.config.sharedTypeIds.contains(doc.typeId);
+    if (archive.config.people.isNotEmpty && !shared && (doc.customFields[personFieldId] ?? '').isEmpty) return false;
+    return true;
+  }
+
   /// I documenti che hai già sistemato bastano a decidere (categoria,
   /// mittente e persona sicuri): l'AI non serve, e si risparmiano secondi.
   bool _sureWithoutAi(Document doc) {
@@ -655,9 +673,16 @@ class AppState extends ChangeNotifier {
     } else if (settings.autoAsn) {
       doc.asn = archive.nextAsn();
     }
+    // Sicura di tutto grazie ai tuoi documenti: niente "ok" finale.
+    var autoFiled = false;
+    if (folders == null && settings.autoFile && _sureToFile(doc, meaning)) {
+      doc.tagIds.removeAll(archive.inboxTags.map((t) => t.id));
+      autoFiled = true;
+    }
     final flows = applyWorkflows(archive, doc, WorkflowTrigger.added, source: doc.source);
     doc.log('Aggiunto (${folders != null ? 'cartella "$inboxFolderName"${folders.isEmpty ? '' : ' / ${folders.join(' / ')}'}' : doc.source.label})'
         '${ai != null ? ', letto dall\'AI' : ''}'
+        '${autoFiled ? ', archiviato da solo (come i documenti simili)' : ''}'
         '${flows.isEmpty ? '' : ', flussi: ${flows.join(', ')}'}');
     doc.touch();
   }
@@ -771,7 +796,20 @@ class AppState extends ChangeNotifier {
 
   Future<void> _refreshDriveFolders() async {
     try {
-      driveFolders = await drive.listFolderTree(folderId: _folder);
+      // Prima si riprova a togliere le cartelle eliminate nell'app.
+      for (final key in [...settings.pendingFolderDeletes]) {
+        try {
+          if (await drive.trashFolderIfEmpty(folderId: _folder, path: key.split('/'), attempts: 1)) {
+            settings.pendingFolderDeletes.remove(key);
+          }
+        } catch (_) {}
+      }
+      await saveSettings();
+      final hidden = [for (final k in settings.pendingFolderDeletes) k.split('/')];
+      driveFolders = [
+        for (final f in await drive.listFolderTree(folderId: _folder))
+          if (!hidden.any((h) => _under(f, h))) f,
+      ];
       await storage.saveDriveFolders(driveFolders);
       notifyListeners();
     } catch (_) {
@@ -879,31 +917,49 @@ class AppState extends ChangeNotifier {
       final rest = drivePath(archive, d).$1.sublist(from.length);
       if (setFolder(d, [to, from.last, ...rest].join('/')).isNotEmpty) n++;
     }
+    _hideFolder(from);
     await _dropDriveFolder(from);
     return n;
   }
 
   /// Elimina la cartella: i suoi documenti vanno nel cestino dell'app
   /// (recuperabili) e la cartella su Drive, rimasta vuota, nel cestino di Drive.
-  Future<int> deleteFolder(List<String> path) async {
+  /// Restituisce quanti documenti sono andati nel cestino e se la cartella
+  /// è stata tolta anche da Drive (resta se contiene file non dell'archivio).
+  Future<(int, bool)> deleteFolder(List<String> path) async {
     final docs = docsInFolder(path);
     moveToTrash(docs);
-    await _dropDriveFolder(path);
-    return docs.length;
+    _hideFolder(path);
+    final removed = await _dropDriveFolder(path);
+    return (docs.length, removed);
   }
 
-  Future<void> _dropDriveFolder(List<String> path) async {
-    if (!settings.driveEnabled || readOnly) return;
+  /// La cartella sparisce subito dall'app (anche prima che Drive aggiorni).
+  void _hideFolder(List<String> path) {
+    driveFolders = [
+      for (final f in driveFolders)
+        if (!_under(f, path)) f,
+    ];
+    notifyListeners();
+  }
+
+  Future<bool> _dropDriveFolder(List<String> path) async {
+    if (!settings.driveEnabled || readOnly) return false;
     try {
       // Prima i file si spostano (sincronizzazione), poi la cartella vuota si toglie.
       await syncNow(silent: true);
       while (syncing) {
         await Future<void>.delayed(const Duration(seconds: 1));
       }
-      await drive.trashFolderIfEmpty(folderId: _folder, path: path);
+      final ok = await drive.trashFolderIfEmpty(folderId: _folder, path: path);
+      final key = path.join('/');
+      if (!ok && !settings.pendingFolderDeletes.contains(key)) settings.pendingFolderDeletes.add(key);
+      await saveSettings();
       await _refreshDriveFolders();
+      return ok;
     } catch (_) {
       // Riprova il riordino settimanale.
+      return false;
     }
   }
 
@@ -1136,10 +1192,12 @@ class AppState extends ChangeNotifier {
     final primaries = <String, String>{
       for (final d in archive.documents.values) d.fileName: d.primaryFile,
     };
+    // I documenti da pagare restano sul telefono.
+    final keep = {for (final d in archive.documents.values) if (d.toPay) ...d.fileNames};
     for (final name in await storage.localFileNames()) {
       // Si toglie se è su Drive, o se su Drive c'è la sua versione PDF/A.
       final onCloud = onDrive.contains(name) || onDrive.contains(primaries[name] ?? '');
-      if (!onCloud) continue; // non ancora caricato: si tiene
+      if (!onCloud || keep.contains(name)) continue; // non ancora caricato: si tiene
       final opened = _opened[name];
       if (!force && opened != null && opened.isAfter(recent)) continue;
       final f = storage.docFile(name);
@@ -1191,10 +1249,33 @@ class AppState extends ChangeNotifier {
     final qs = {for (final q in questions) q.doc.id: q};
     final out = [
       for (final d in archive.activeDocuments)
-        if (d.tagIds.any(inbox.contains) || qs.containsKey(d.id)) (d, qs[d.id]),
+        if (!d.toPay && (d.tagIds.any(inbox.contains) || qs.containsKey(d.id))) (d, qs[d.id]),
     ];
     out.sort((x, y) => y.$1.added.compareTo(x.$1.added));
     return out;
+  }
+
+  /// Da pagare: scaduti e prossime scadenze prima, senza scadenza in fondo.
+  List<Document> get toPay {
+    final out = [for (final d in archive.activeDocuments) if (d.toPay) d];
+    out.sort((x, y) {
+      final a = x.dueDate, b = y.dueDate;
+      if (a == null && b == null) return y.added.compareTo(x.added);
+      if (a == null) return 1;
+      if (b == null) return -1;
+      return a.compareTo(b);
+    });
+    return out;
+  }
+
+  void setToPay(Document d, bool value) {
+    if (value) {
+      markToPay(d);
+    } else {
+      markPaid(d);
+    }
+    changed();
+    if (!value && settings.driveEnabled) unawaited(syncNow(silent: true));
   }
 
   /// Domande aperte: documenti su cui l'app ha un dubbio.

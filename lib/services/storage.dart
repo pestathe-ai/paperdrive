@@ -39,6 +39,13 @@ class Settings {
   /// Passaggio alle cartelle "prima la persona" già fatto.
   bool personFirst = false;
 
+  /// Archivia da solo i documenti nuovi quando i tuoi documenti bastano a
+  /// decidere tutto (niente "ok" finale).
+  bool autoFile = true;
+
+  /// Cartelle eliminate nell'app ma non ancora tolte da Drive (si riprova).
+  List<String> pendingFolderDeletes = [];
+
   /// Recupero (una volta) dei documenti finiti nel cestino per errore.
   bool restoredAutoTrash = false;
 
@@ -82,6 +89,8 @@ class Settings {
         'repair': lastRepair,
         'personFirst': personFirst,
         'restAT': restoredAutoTrash,
+        'autoFile': autoFile,
+        'pendDel': pendingFolderDeletes,
       };
 
   static Settings fromJson(Map<String, dynamic> j) => Settings()
@@ -107,7 +116,9 @@ class Settings {
     ..neverAsk = j['neverAsk'] as bool? ?? false
     ..lastRepair = (j['repair'] as num?)?.toInt()
     ..personFirst = j['personFirst'] as bool? ?? false
-    ..restoredAutoTrash = j['restAT'] as bool? ?? false;
+    ..restoredAutoTrash = j['restAT'] as bool? ?? false
+    ..autoFile = j['autoFile'] as bool? ?? true
+    ..pendingFolderDeletes = [for (final e in (j['pendDel'] as List? ?? const [])) '$e'];
 }
 
 /// File sul telefono: indice, impostazioni, PDF e anteprime.

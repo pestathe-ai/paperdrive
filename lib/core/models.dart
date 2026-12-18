@@ -309,6 +309,9 @@ class Document with Syncable {
     this.pinnedFolder,
     this.amount,
     this.amountEdited = false,
+    this.toPay = false,
+    this.paidAt,
+    this.dueDate,
     List<HistoryEntry>? history,
     int? modified,
     this.deleted = false,
@@ -414,6 +417,16 @@ class Document with Syncable {
   /// Importo scritto (o tolto) a mano: l'app non lo cambia più.
   bool amountEdited;
 
+  /// Da pagare: il file resta sul telefono (non va su Drive) finché non è
+  /// pagato.
+  bool toPay;
+
+  /// Quando l'hai segnato come pagato.
+  int? paidAt;
+
+  /// Scadenza del pagamento, se si legge o la scrivi tu.
+  DateTime? dueDate;
+
   String get fileName => fileRev == 0 ? '$id.pdf' : '$id.v$fileRev.pdf';
 
   bool get hasArchive => archiveRev > 0;
@@ -466,6 +479,9 @@ class Document with Syncable {
         if (titleEdited) 'te': true,
         if (amount != null) 'am': amount,
         if (amountEdited) 'ame': true,
+        if (toPay) 'pay': true,
+        if (paidAt != null) 'paid': paidAt,
+        if (dueDate != null) 'due': dueDate!.toIso8601String(),
         if (history.isNotEmpty) 'hist': history.map((h) => h.toJson()).toList(),
         'mod': modified,
         if (deleted) 'del': true,
@@ -509,6 +525,9 @@ class Document with Syncable {
         titleEdited: j['te'] as bool? ?? false,
         amount: (j['am'] as num?)?.toDouble(),
         amountEdited: j['ame'] as bool? ?? false,
+        toPay: j['pay'] as bool? ?? false,
+        paidAt: (j['paid'] as num?)?.toInt(),
+        dueDate: DateTime.tryParse(j['due'] as String? ?? ''),
         history: ((j['hist'] as List?) ?? const [])
             .map((h) => HistoryEntry.fromJson((h as Map).cast<String, dynamic>()))
             .toList(),

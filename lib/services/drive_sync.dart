@@ -542,7 +542,8 @@ class DriveSync {
   /// Mette nel cestino di Drive la cartella [path] dell'archivio, solo se è
   /// vuota (i file dell'app sono già stati spostati; un file tuo la fa
   /// restare). Vero se l'ha tolta.
-  Future<bool> trashFolderIfEmpty({required String? folderId, required List<String> path}) => _withApi((api) async {
+  Future<bool> trashFolderIfEmpty({required String? folderId, required List<String> path, int attempts = 4}) =>
+      _withApi((api) async {
         if (path.isEmpty) return false;
         var parent = folderId ?? await _ownFolder(api);
         for (final seg in path) {
@@ -567,7 +568,14 @@ class DriveSync {
           return true;
         }
 
-        if (!await empty(parent)) return false;
+        // Drive mostra gli spostamenti appena fatti con qualche secondo di
+        // ritardo: si ricontrolla un paio di volte prima di rinunciare.
+        var ok = false;
+        for (var attempt = 0; attempt < attempts && !ok; attempt++) {
+          if (attempt > 0) await Future<void>.delayed(const Duration(seconds: 4));
+          ok = await empty(parent);
+        }
+        if (!ok) return false;
         await api.files.update(drive.File()..trashed = true, parent, $fields: 'id');
         _folders.clear();
         return true;

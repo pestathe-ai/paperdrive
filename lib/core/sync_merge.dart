@@ -175,6 +175,8 @@ FilePlan planFiles(
   for (final d in merged.documents.values) {
     if (d.deleted) continue;
     expected.addAll(d.fileNames);
+    // Da pagare: il file resta solo sul telefono finché non è pagato.
+    if (d.toPay) continue;
     // Su Drive un solo file per documento (il PDF/A se c'è).
     final name = d.primaryFile;
     onDrive.add(name);
