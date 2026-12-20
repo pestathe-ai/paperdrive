@@ -207,7 +207,10 @@ class _DocumentScreenState extends State<DocumentScreen> {
       length: 5,
       child: Scaffold(
         appBar: AppBar(
-          title: Text(d.title, maxLines: 1, overflow: TextOverflow.ellipsis),
+          // Il titolo su due righe: con le azioni a destra una riga sola
+          // lo tagliava dopo poche lettere.
+          title: Text(d.title,
+              maxLines: 2, overflow: TextOverflow.ellipsis, style: Theme.of(context).textTheme.titleMedium),
           actions: [
             if (isInbox && !ro)
               IconButton(

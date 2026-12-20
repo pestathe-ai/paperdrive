@@ -403,6 +403,7 @@ class _HomeScreenState extends State<HomeScreen> {
                   ),
                 ],
               ),
+        bottomNavigationBar: selecting || searching ? null : _nav(app, toFix.length, app.toPay.length),
         floatingActionButton: selecting || app.readOnly
             ? null
             : FloatingActionButton.extended(
@@ -496,7 +497,6 @@ class _HomeScreenState extends State<HomeScreen> {
                 ],
               ),
             ),
-            if (!searching) _tabs(app, toFix.length, app.toPay.length),
             if (searching || tab == 2)
               SizedBox(
                 height: 48,
@@ -514,7 +514,7 @@ class _HomeScreenState extends State<HomeScreen> {
               ),
             Expanded(
               child: searching || tab == 2
-                  ? _list(app, docs)
+                  ? _list(app, docs, byAdded: !searching && tab == 2)
                   : tab == 0
                       ? _toFix(app, toFix)
                       : tab == 3
@@ -609,46 +609,102 @@ class _HomeScreenState extends State<HomeScreen> {
     );
   }
 
-  Widget _tabs(AppState app, int toFix, int toPay) => Padding(
-        padding: const EdgeInsets.fromLTRB(12, 4, 12, 4),
-        child: SizedBox(
-          width: double.infinity,
-          child: SegmentedButton<int>(
-            showSelectedIcon: false,
-            segments: [
-              ButtonSegment(
-                value: 0,
-                label: Badge(
-                  isLabelVisible: toFix > 0,
-                  label: Text('$toFix'),
-                  backgroundColor: brandOrange,
-                  offset: const Offset(14, -6),
-                  child: const Text('Da sistemare'),
-                ),
-              ),
-              ButtonSegment(
-                value: 3,
-                label: Badge(
-                  isLabelVisible: toPay > 0,
-                  label: Text('$toPay'),
-                  backgroundColor: brandRed,
-                  offset: const Offset(14, -6),
-                  child: const Text('Da pagare'),
-                ),
-              ),
-              const ButtonSegment(value: 1, label: Text('Archivio')),
-              const ButtonSegment(value: 2, label: Text('Recenti')),
-            ],
-            selected: {tab ?? 1},
-            onSelectionChanged: (v) => setState(() {
-              tab = v.first;
-              selected.clear();
-            }),
+  /// Le quattro sezioni come barra di navigazione Material in basso: icone
+  /// riconoscibili, etichette che non vanno a capo, conteggi leggibili.
+  static const List<int> _navOrder = [0, 3, 1, 2];
+
+  Widget _nav(AppState app, int toFix, int toPay) => NavigationBar(
+        selectedIndex: _navOrder.indexOf(tab ?? 1),
+        labelBehavior: NavigationDestinationLabelBehavior.alwaysShow,
+        onDestinationSelected: (i) => setState(() {
+          tab = _navOrder[i];
+          selected.clear();
+        }),
+        destinations: [
+          NavigationDestination(
+            icon: Badge(
+              isLabelVisible: toFix > 0,
+              label: Text('$toFix'),
+              backgroundColor: brandOrange,
+              textColor: Colors.black,
+              child: const Icon(Icons.inbox_outlined),
+            ),
+            selectedIcon: Badge(
+              isLabelVisible: toFix > 0,
+              label: Text('$toFix'),
+              backgroundColor: brandOrange,
+              textColor: Colors.black,
+              child: const Icon(Icons.inbox),
+            ),
+            label: 'Da sistemare',
           ),
-        ),
+          NavigationDestination(
+            icon: Badge(
+              isLabelVisible: toPay > 0,
+              label: Text('$toPay'),
+              backgroundColor: brandRed,
+              child: const Icon(Icons.payments_outlined),
+            ),
+            selectedIcon: Badge(
+              isLabelVisible: toPay > 0,
+              label: Text('$toPay'),
+              backgroundColor: brandRed,
+              child: const Icon(Icons.payments),
+            ),
+            label: 'Da pagare',
+          ),
+          const NavigationDestination(
+            icon: Icon(Icons.folder_outlined),
+            selectedIcon: Icon(Icons.folder),
+            label: 'Archivio',
+          ),
+          const NavigationDestination(
+            icon: Icon(Icons.history),
+            label: 'Recenti',
+          ),
+        ],
       );
 
-  Widget _list(AppState app, List<Document> docs) => docs.isEmpty
+  /// Gruppo di "Recenti" in base al giorno di caricamento.
+  static String _addedGroup(int added) {
+    final now = DateTime.now();
+    final today = DateTime(now.year, now.month, now.day);
+    final d = DateTime.fromMillisecondsSinceEpoch(added);
+    if (!d.isBefore(today)) return 'Oggi';
+    if (!d.isBefore(today.subtract(const Duration(days: 1)))) return 'Ieri';
+    if (!d.isBefore(today.subtract(const Duration(days: 7)))) return 'Ultimi 7 giorni';
+    if (!d.isBefore(DateTime(now.year, now.month))) return 'Questo mese';
+    return 'Prima';
+  }
+
+  Widget _list(AppState app, List<Document> docs, {bool byAdded = false}) {
+    if (!byAdded || docs.isEmpty) return _plainList(app, docs);
+    final rows = <Object>[];
+    String? last;
+    for (final d in docs) {
+      final g = _addedGroup(d.added);
+      if (g != last) rows.add(g);
+      last = g;
+      rows.add(d);
+    }
+    final theme = Theme.of(context);
+    return ListView.builder(
+      padding: const EdgeInsets.only(bottom: 96),
+      itemCount: rows.length,
+      itemBuilder: (c, i) {
+        final r = rows[i];
+        if (r is String) {
+          return Padding(
+            padding: EdgeInsets.fromLTRB(16, i == 0 ? 8 : 20, 16, 6),
+            child: Text(r, style: theme.textTheme.titleSmall?.copyWith(color: theme.colorScheme.primary)),
+          );
+        }
+        return _docTile(app, r as Document);
+      },
+    );
+  }
+
+  Widget _plainList(AppState app, List<Document> docs) => docs.isEmpty
       ? EmptyState(
           icon: app.archive.activeDocuments.isEmpty ? Icons.inventory_2_outlined : Icons.search_off,
           text: app.archive.activeDocuments.isEmpty
