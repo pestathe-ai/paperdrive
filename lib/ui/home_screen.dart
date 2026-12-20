@@ -3,7 +3,6 @@ import 'package:material_ui/material_ui.dart';
 import '../core/amounts.dart' show amountFor;
 import '../core/assistant.dart' show DocQuestion, euro;
 import '../core/models.dart';
-import '../core/organize.dart' show drivePath;
 import '../core/search.dart' show snippet;
 import '../core/text_utils.dart' show folderKey;
 import '../state/app_state.dart';
@@ -393,14 +392,6 @@ class _HomeScreenState extends State<HomeScreen> {
                                 : Icons.cloud_off_outlined)
                             : Icons.cloud_outlined),
                   ),
-                  PopupMenuButton<String>(
-                    onSelected: (v) {
-                      if (v == 'save') saveView();
-                    },
-                    itemBuilder: (_) => const [
-                      PopupMenuItem(value: 'save', child: Text('Salva come vista')),
-                    ],
-                  ),
                 ],
               ),
         bottomNavigationBar: selecting || searching ? null : _nav(app, toFix.length, app.toPay.length),
@@ -466,7 +457,7 @@ class _HomeScreenState extends State<HomeScreen> {
               padding: const EdgeInsets.fromLTRB(12, 8, 12, 4),
               child: SearchBar(
                 controller: searchCtrl,
-                hintText: 'Cerca nel testo, tag:casa, da:enel…',
+                hintText: 'Cerca nei documenti',
                 leading: const Icon(Icons.search),
                 elevation: const WidgetStatePropertyAll(0),
                 onChanged: (v) => setState(() {
@@ -481,6 +472,12 @@ class _HomeScreenState extends State<HomeScreen> {
                         searchCtrl.clear();
                         filter.query = '';
                       }),
+                    ),
+                  if ((searchCtrl.text.isNotEmpty || filterActive) && activeViewId == null)
+                    IconButton(
+                      tooltip: 'Salva questa ricerca',
+                      icon: const Icon(Icons.bookmark_add_outlined),
+                      onPressed: saveView,
                     ),
                   IconButton(
                     tooltip: 'Filtri',
@@ -847,7 +844,7 @@ class _HomeScreenState extends State<HomeScreen> {
     final spellings = <String, Map<String, int>>{};
     final here = <Document>[];
     for (final d in a.activeDocuments.where((d) => !d.toPay)) {
-      final (f, _) = drivePath(a, d);
+      final f = app.foldersOf(d);
       if (f.length < folder.length) continue;
       var match = true;
       for (var i = 0; i < folder.length; i++) {

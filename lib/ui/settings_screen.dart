@@ -93,10 +93,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
-        Padding(
-          padding: const EdgeInsets.fromLTRB(16, 0, 16, 4),
-          child: Text('AI sul telefono', style: theme.textTheme.titleMedium),
-        ),
+        _section(theme, 'AI sul telefono'),
         Padding(
           padding: const EdgeInsets.fromLTRB(16, 0, 16, 8),
           child: Text(
@@ -185,10 +182,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
-        Padding(
-          padding: const EdgeInsets.fromLTRB(16, 0, 16, 4),
-          child: Text('Somiglianza per significato', style: theme.textTheme.titleMedium),
-        ),
+        _section(theme, 'Somiglianza per significato'),
         Padding(
           padding: const EdgeInsets.fromLTRB(16, 0, 16, 8),
           child: Text(
@@ -269,10 +263,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
       appBar: AppBar(title: const Text('Impostazioni')),
       body: ListView(
         children: [
-          Padding(
-            padding: const EdgeInsets.fromLTRB(16, 16, 16, 4),
-            child: Text('Google Drive', style: theme.textTheme.titleMedium),
-          ),
+          _section(theme, 'Google Drive', top: 8),
           if (!s.driveEnabled) ...[
             const Padding(
               padding: EdgeInsets.symmetric(horizontal: 16),
@@ -368,6 +359,20 @@ class _SettingsScreenState extends State<SettingsScreen> {
               ),
             ),
           ],
+          if (s.driveEnabled && !app.readOnly)
+            ListTile(
+              leading: const Icon(Icons.account_tree_outlined),
+              title: const Text('Riordina le cartelle su Drive'),
+              subtitle: const Text('Unisce le cartelle doppie (lo fa da sola una volta a settimana)'),
+              onTap: () async {
+                try {
+                  final n = await app.repairDriveFolders();
+                  if (context.mounted) showMessage(context, n == 0 ? 'Cartelle già in ordine' : 'Sistemate $n cartelle');
+                } catch (e) {
+                  if (context.mounted) showMessage(context, 'Non riuscito: $e');
+                }
+              },
+            ),
           ExpansionTile(
             leading: const Icon(Icons.key_outlined),
             title: const Text('Dati per Google Cloud'),
@@ -388,9 +393,17 @@ class _SettingsScreenState extends State<SettingsScreen> {
             ],
           ),
           const Divider(height: 32),
-          Padding(
-            padding: const EdgeInsets.fromLTRB(16, 0, 16, 4),
-            child: Text('Archivio', style: theme.textTheme.titleMedium),
+          _section(theme, 'Importazione'),
+          SwitchListTile(
+            secondary: const Icon(Icons.task_alt),
+            title: const Text('Archivia da solo quando è sicura'),
+            subtitle: const Text('Se categoria, mittente, persona e cartella vengono dai documenti che hai già '
+                'sistemato, il documento si archivia senza chiederti l\'ok. Lo trovi comunque in "Recenti".'),
+            value: s.autoFile,
+            onChanged: (v) {
+              s.autoFile = v;
+              app.saveSettings();
+            },
           ),
           SwitchListTile(
             secondary: const Icon(Icons.text_snippet_outlined),
@@ -432,6 +445,8 @@ class _SettingsScreenState extends State<SettingsScreen> {
               app.saveSettings();
             },
           ),
+          const Divider(height: 32),
+          _section(theme, 'Spazio sul telefono'),
           SwitchListTile(
             secondary: const Icon(Icons.phone_android),
             title: const Text('Tieni i file anche sul telefono'),
@@ -442,17 +457,6 @@ class _SettingsScreenState extends State<SettingsScreen> {
             value: s.keepFilesLocal,
             onChanged: (v) {
               s.keepFilesLocal = v;
-              app.saveSettings();
-            },
-          ),
-          SwitchListTile(
-            secondary: const Icon(Icons.task_alt),
-            title: const Text('Archivia da solo quando è sicura'),
-            subtitle: const Text('Se categoria, mittente, persona e cartella vengono dai documenti che hai già '
-                'sistemato, il documento si archivia senza chiederti l\'ok. Lo trovi comunque in "Recenti".'),
-            value: s.autoFile,
-            onChanged: (v) {
-              s.autoFile = v;
               app.saveSettings();
             },
           ),
@@ -470,20 +474,6 @@ class _SettingsScreenState extends State<SettingsScreen> {
                     app.saveSettings();
                   },
           ),
-          if (s.driveEnabled && !app.readOnly)
-            ListTile(
-              leading: const Icon(Icons.account_tree_outlined),
-              title: const Text('Riordina le cartelle su Drive'),
-              subtitle: const Text('Unisce le cartelle doppie (lo fa da sola una volta a settimana)'),
-              onTap: () async {
-                try {
-                  final n = await app.repairDriveFolders();
-                  if (context.mounted) showMessage(context, n == 0 ? 'Cartelle già in ordine' : 'Sistemate $n cartelle');
-                } catch (e) {
-                  if (context.mounted) showMessage(context, 'Non riuscito: $e');
-                }
-              },
-            ),
           if (!s.keepFilesLocal && s.driveEnabled)
             FutureBuilder<int>(
               future: app.storage.docsSize(),
@@ -525,4 +515,13 @@ class _SettingsScreenState extends State<SettingsScreen> {
       ),
     );
   }
+
+  /// Titolo di un gruppo di impostazioni, come nelle Impostazioni di Android.
+  Widget _section(ThemeData theme, String text, {double top = 0, double bottom = 4}) => Padding(
+        padding: EdgeInsets.fromLTRB(16, top, 16, bottom),
+        child: Text(
+          text,
+          style: theme.textTheme.titleSmall?.copyWith(color: theme.colorScheme.primary),
+        ),
+      );
 }

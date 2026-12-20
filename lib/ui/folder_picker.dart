@@ -2,7 +2,6 @@ import 'package:material_ui/material_ui.dart';
 
 import '../core/drive_learning.dart' show folderOf;
 import '../core/models.dart';
-import '../core/organize.dart' show drivePath;
 import '../core/text_utils.dart' show folderKey;
 import '../state/app_state.dart';
 import 'widgets.dart';
@@ -102,7 +101,7 @@ class _FolderPickerState extends State<FolderPicker> {
     }
 
     for (final d in a.activeDocuments) {
-      final (f, _) = drivePath(a, d);
+      final f = widget.app.foldersOf(d);
       if (f.length > path.length && under(f)) add(f[path.length], 1);
     }
     for (final f in widget.app.driveFolders) {

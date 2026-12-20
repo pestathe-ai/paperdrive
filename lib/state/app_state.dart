@@ -259,6 +259,27 @@ class AppState extends ChangeNotifier {
   /// Cartella Drive da usare (null = la mia, da trovare o creare).
   String? get _folder => settings.driveFolderId;
 
+  // Cartelle su Drive di ogni documento, calcolate una volta sola finché
+  // l'archivio non cambia: l'archivio e la scelta cartella le leggono a ogni
+  // ridisegno e ricalcolarle per tutti i documenti rallenta l'app.
+  final Map<String, List<String>> _folderCache = {};
+  Archive? _folderCacheOf;
+
+  /// Cartelle su Drive del documento (come [drivePath], ma in cache).
+  List<String> foldersOf(Document d) {
+    if (!identical(_folderCacheOf, archive)) {
+      _folderCache.clear();
+      _folderCacheOf = archive;
+    }
+    return _folderCache[d.id] ??= drivePath(archive, d).$1;
+  }
+
+  @override
+  void notifyListeners() {
+    _folderCache.clear();
+    super.notifyListeners();
+  }
+
   /// Da chiamare dopo ogni modifica: salva e (se attivo) sincronizza.
   void changed({bool entities = false, bool sync = true}) {
     if (entities) searchIndex.clear();
@@ -897,7 +918,7 @@ class AppState extends ChangeNotifier {
   /// I documenti che stanno nella cartella [path] (anche nelle sottocartelle).
   List<Document> docsInFolder(List<String> path) => [
         for (final d in archive.activeDocuments)
-          if (_under(drivePath(archive, d).$1, path)) d,
+          if (_under(foldersOf(d), path)) d,
       ];
 
   static bool _under(List<String> f, List<String> path) {
