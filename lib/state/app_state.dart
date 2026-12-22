@@ -627,11 +627,11 @@ class AppState extends ChangeNotifier {
     }
     final date = detectDate(doc.content);
     if (date != null) doc.created = date;
-    // I documenti già ordinati a mano non sono "da esaminare".
-    if (folders == null) {
-      for (final t in archive.inboxTags) {
-        doc.tagIds.add(t.id);
-      }
+    // Anche i file di "Da importare" si esaminano come gli altri: le cartelle
+    // in cui stavano (es. l'ordine di Dropbox) non contano, vale l'ordine
+    // dell'archivio di adesso.
+    for (final t in archive.inboxTags) {
+      doc.tagIds.add(t.id);
     }
     if (mailItem != null) {
       final rule = mailItem.rule;
@@ -679,15 +679,12 @@ class AppState extends ChangeNotifier {
     final title = autoTitle(archive, doc);
     if (title != null) doc.title = title;
     if (ai?.title != null && aiMayRetitle(archive, doc)) doc.title = ai!.title!;
-    if (folders != null) applyFolderHint(archive, doc, folders);
     applyPeople(archive, doc, aiPerson: ai?.person, aiSpecialty: ai?.specialty, aiHealthKind: ai?.healthKind);
-    if (folders == null) {
-      applySubfolder(archive, doc,
-          ask: !settings.neverAsk,
-          aiHint: ai?.subfolder,
-          meaning: meaning,
-          meaningOf: settings.meaningEnabled ? meanings.of : null);
-    }
+    applySubfolder(archive, doc,
+        ask: !settings.neverAsk,
+        aiHint: ai?.subfolder,
+        meaning: meaning,
+        meaningOf: settings.meaningEnabled ? meanings.of : null);
     dropUnfitPath(archive, doc);
     if (asn != null) {
       doc.asn = asn;
@@ -696,7 +693,7 @@ class AppState extends ChangeNotifier {
     }
     // Sicura di tutto grazie ai tuoi documenti: niente "ok" finale.
     var autoFiled = false;
-    if (folders == null && settings.autoFile && _sureToFile(doc, meaning)) {
+    if (settings.autoFile && _sureToFile(doc, meaning)) {
       doc.tagIds.removeAll(archive.inboxTags.map((t) => t.id));
       autoFiled = true;
     }
@@ -1092,9 +1089,10 @@ class AppState extends ChangeNotifier {
     notifyListeners();
   }
 
-  /// Importa tutti i file della cartella "Da importare" su Drive, come la
-  /// cartella di importazione. Le sottocartelle diventano
-  /// categoria, tag e anno; i file importati vanno nel cestino di Drive.
+  /// Importa tutti i file della cartella "Da importare" su Drive. Ogni file si
+  /// legge, si rinomina e si mette nei percorsi dell'archivio come un file
+  /// aggiunto dal telefono (le sue vecchie cartelle non contano); se l'app
+  /// non è sicura lo chiede. I file importati vanno nel cestino di Drive.
   Future<String> importDriveInbox() async {
     if (!settings.driveEnabled) return 'Collega prima Google Drive';
     if (readOnly) return 'Archivio in sola lettura';

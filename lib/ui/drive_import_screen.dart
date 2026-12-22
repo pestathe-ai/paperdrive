@@ -51,18 +51,6 @@ class _DriveImportScreenState extends State<DriveImportScreen> {
     await _check();
   }
 
-  /// Anteprima: dove finisce un file secondo le sue cartelle.
-  String _preview(InboxFile f) {
-    final names = meaningfulFolders(f.folders);
-    final year = folderYear(f.folders);
-    final parts = [
-      if (names.isNotEmpty) 'Categoria: ${names.first}',
-      if (names.length > 1) 'Tag: ${names.skip(1).join(', ')}',
-      if (year != null) 'Anno: $year',
-    ];
-    return parts.isEmpty ? 'Categoria decisa dall\'app' : parts.join(' · ');
-  }
-
   @override
   Widget build(BuildContext context) {
     final app = AppScope.of(context);
@@ -94,10 +82,10 @@ class _DriveImportScreenState extends State<DriveImportScreen> {
                 ),
                 const SizedBox(height: 8),
                 Text(
-                  'Il tuo ordine viene rispettato: la prima cartella diventa la categoria, le '
-                  'sottocartelle diventano tag, una cartella con l\'anno (es. 2023) dà l\'anno, '
-                  'e un nome di file già chiaro resta il titolo. L\'app impara da questi documenti '
-                  'come classifichi e rinomini.',
+                  'Ogni file viene letto, rinominato e messo nelle cartelle che usi adesso, come '
+                  'quelli che aggiungi dal telefono: le cartelle in cui stava prima (es. quelle di '
+                  'Dropbox) non contano. Se l\'app è sicura lo archivia da sola, altrimenti te lo '
+                  'chiede in "Da sistemare".',
                   style: theme.textTheme.bodySmall,
                 ),
                 const SizedBox(height: 16),
@@ -171,7 +159,7 @@ class _DriveImportScreenState extends State<DriveImportScreen> {
                       title: Text(f.name, maxLines: 1, overflow: TextOverflow.ellipsis),
                       subtitle: Text(
                         importableFile(f.name, mimeType: f.mimeType)
-                            ? '${f.folders.isEmpty ? '' : '${f.folders.join(' / ')}\n'}${_preview(f)}'
+                            ? (f.folders.isEmpty ? 'Cartella principale' : 'Da: ${f.folders.join(' / ')}')
                             : 'Formato non supportato: resta nella cartella',
                       ),
                     ),
