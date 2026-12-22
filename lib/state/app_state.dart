@@ -964,6 +964,37 @@ class AppState extends ChangeNotifier {
     notifyListeners();
   }
 
+  /// Crea una cartella nell'archivio (anche vuota) e su Drive. Se c'è già
+  /// una cartella uguale (a parte maiuscole/accenti) restituisce quella, così
+  /// non nascono doppioni. Restituisce il percorso da aprire.
+  Future<List<String>> createFolder(List<String> parent, String name) async {
+    final n = name.trim().replaceAll('/', '-');
+    if (n.isEmpty) return parent;
+    final existing = <List<String>>[
+      ...driveFolders,
+      for (final d in archive.activeDocuments) foldersOf(d),
+    ];
+    for (final f in existing) {
+      if (f.length > parent.length && _under(f, parent) && folderKey(f[parent.length]) == folderKey(n)) {
+        return [...parent, f[parent.length]];
+      }
+    }
+    final path = [...parent, n];
+    settings.pendingFolderDeletes.removeWhere((k) => _under(path, k.split('/')));
+    driveFolders = [...driveFolders, path];
+    await storage.saveDriveFolders(driveFolders);
+    notifyListeners();
+    if (settings.driveEnabled && !readOnly) {
+      try {
+        await drive.createFolder(folderId: _folder, path: path);
+      } catch (_) {
+        // Si crea comunque alla prima sincronizzazione che ci mette un documento.
+      }
+      await saveSettings();
+    }
+    return path;
+  }
+
   Future<bool> _dropDriveFolder(List<String> path) async {
     if (!settings.driveEnabled || readOnly) return false;
     try {

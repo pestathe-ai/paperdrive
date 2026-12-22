@@ -922,6 +922,14 @@ class _HomeScreenState extends State<HomeScreen> {
             ],
           ),
         ),
+        if (!app.readOnly)
+          ListTile(
+            leading: const Icon(Icons.create_new_folder_outlined),
+            title: Text(folder.isEmpty ? 'Nuova cartella' : 'Nuova cartella in ${folder.last}'),
+            textColor: brandBlue,
+            iconColor: brandBlue,
+            onTap: () => _newArchiveFolder(app),
+          ),
         if (names.isEmpty && here.isEmpty)
           const Padding(
             padding: EdgeInsets.all(32),
@@ -957,6 +965,16 @@ class _HomeScreenState extends State<HomeScreen> {
       ],
       ),
     );
+  }
+
+  /// Crea una cartella (anche vuota) dentro quella aperta, anche su Drive.
+  Future<void> _newArchiveFolder(AppState app) async {
+    final name = await askText(context, title: 'Nuova cartella', label: 'Nome, es. Condominio');
+    if (name == null || name.trim().isEmpty) return;
+    final p = await app.createFolder(folder, name);
+    if (!mounted) return;
+    _openFolder(p);
+    showMessage(context, 'Cartella "${p.last}" pronta: sposta qui i documenti dal loro menu "Cartella su Drive"');
   }
 
   /// Sposta o elimina una cartella dell'archivio.

@@ -539,6 +539,14 @@ class DriveSync {
     return false;
   }
 
+  /// Crea su Drive la cartella [path] dell'archivio (e quelle sopra, se
+  /// mancano). Se esiste già, anche scritta in modo diverso, usa quella.
+  Future<void> createFolder({required String? folderId, required List<String> path}) => _withApi((api) async {
+        if (path.isEmpty) return;
+        final root = folderId ?? await _ownFolder(api);
+        await _folderFor(api, root, path);
+      });
+
   /// Mette nel cestino di Drive la cartella [path] dell'archivio, solo se è
   /// vuota (i file dell'app sono già stati spostati; un file tuo la fa
   /// restare). Vero se l'ha tolta.

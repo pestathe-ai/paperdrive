@@ -68,12 +68,13 @@ class _FolderPickerState extends State<FolderPicker> {
 
   Future<void> _newFolder() async {
     final name = await askText(context, title: 'Nuova cartella', label: 'Nome, es. Box');
-    final n = name?.trim().replaceAll('/', '-');
-    if (n == null || n.isEmpty) return;
+    if (name == null || name.trim().isEmpty) return;
+    final p = await widget.app.createFolder(path, name);
+    if (!mounted) return;
     setState(() {
-      _created.add([...path, n].join('/'));
+      _created.add(p.join('/'));
       _forward.clear();
-      path = [...path, n];
+      path = p;
     });
   }
 
@@ -161,6 +162,13 @@ class _FolderPickerState extends State<FolderPicker> {
                   ],
                 ),
               ),
+              ListTile(
+                leading: const Icon(Icons.create_new_folder_outlined),
+                title: const Text('Nuova cartella qui'),
+                onTap: _newFolder,
+                textColor: brandBlue,
+                iconColor: brandBlue,
+              ),
               if (names.isEmpty)
                 Padding(
                   padding: const EdgeInsets.all(24),
@@ -178,11 +186,6 @@ class _FolderPickerState extends State<FolderPicker> {
                   trailing: sub[n] == 0 ? null : Text('${sub[n]}', style: theme.textTheme.labelLarge),
                   onTap: () => _open([...path, label(n)]),
                 ),
-              ListTile(
-                leading: const Icon(Icons.create_new_folder_outlined),
-                title: const Text('Nuova cartella qui'),
-                onTap: _newFolder,
-              ),
             ],
           ),
         ),
