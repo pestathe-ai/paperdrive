@@ -1,0 +1,8 @@
+{
+  "mcpServers": {
+    "dart": {
+      "command": "bash",
+      "args": ["-c", "export PATH=\"${FLUTTER_DIR:-$HOME/flutter}/bin:$PATH\"; exec dart mcp-server --force-roots-fallback"]
+    }
+  }
+}

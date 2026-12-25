@@ -15,7 +15,7 @@ dart --version >/dev/null 2>&1 || exit 0
 # Niente "dart format": il codice non è formattato con dart format e
 # riformattare file interi renderebbe illeggibili le differenze.
 cd "${CLAUDE_PROJECT_DIR:-.}" || exit 0
-out=$(dart analyze --fatal-infos=false --fatal-warnings=false "$file" 2>&1)
+out=$(dart analyze --no-fatal-warnings "$file" 2>&1)
 if printf '%s' "$out" | grep -q 'error -'; then
   printf '%s\n' "$out" | grep -E 'error -' | head -30 >&2
   exit 2

@@ -22,6 +22,10 @@ if ! flutter --disable-analytics >/dev/null 2>&1 || ! dart --version >/dev/null 
   exit 0
 fi
 
+# Niente statistiche d'uso (google-analytics qui è bloccato e riempie i log).
+flutter config --no-analytics >/dev/null 2>&1
+dart --disable-analytics >/dev/null 2>&1
+
 # Il PATH vale per tutti i comandi della sessione.
 if [ -n "${CLAUDE_ENV_FILE:-}" ]; then
   echo "export PATH=\"$FLUTTER_DIR/bin:\$PATH\"" >> "$CLAUDE_ENV_FILE"
