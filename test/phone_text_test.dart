@@ -21,7 +21,7 @@ const fatturaPdfium = 'AB NOTAI\r\nStudio Notarile Associato \r\n20900 Monza (MB
     'Imposta di Registro 1.503,00\r\nTotale Compensi 1.260,49\r\nIVA 22 % su 1.260,49 277,31\r\n'
     'Totale Lordo 3.180,00 \r\nImporto Pagato 3.180,00 \r\nPAGATO il 29/09/2025 ';
 
-const condominioPdfium = '90000000000\r\n20099 SESTO SAN GIOVANNI MI\r\nvia Po 124/126/128\r\nPO 124\r\n'
+const condominioPdfium = '90000000000\r\n20099 SESTO SAN GIOVANNI MI\r\nvia Adda 124/126/128\r\nADDA 124\r\n'
     "Iscritto all'A.N.A.C.I. al n° 000 02/0000000 02/0000001\r\nBNCLCU57E12I690Z\r\n20099 SESTO SAN GIOVANNI MI\r\n"
     'Piazza Garibaldi 1\r\nSTUDIO di AMM.NI IMM.RI di BIANCHI arch. Luca\r\nCod. fisc. P.I. 01234567890\r\n'
     'Telefono Fax\r\nE-mail luca@example.com Sito Professione esercitata ai sensi della legge 14/01/2013, n. 4 '
