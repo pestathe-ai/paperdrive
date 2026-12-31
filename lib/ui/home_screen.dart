@@ -1,3 +1,6 @@
+import 'dart:io';
+
+import 'package:file_picker/file_picker.dart' show FilePicker;
 import 'package:material_ui/material_ui.dart';
 
 import '../core/amounts.dart' show amountFor;
@@ -5,6 +8,7 @@ import '../core/assistant.dart' show DocQuestion, euro;
 import '../core/models.dart';
 import '../core/search.dart' show snippet;
 import '../core/text_utils.dart' show folderKey;
+import '../services/import_queue.dart' show QueueItem;
 import '../state/app_state.dart';
 import 'ask_screen.dart';
 import 'document_screen.dart';
@@ -95,16 +99,11 @@ class _HomeScreenState extends State<HomeScreen> {
     final app = AppScope.read(context);
     final before = app.archive.documents.keys.toSet();
     try {
-      final msgs = scan ? await app.scanDocument() : await app.importFiles();
+      final msgs = scan ? await app.scanDocument(toPay: toPay) : await app.importFiles();
       final added = [
         for (final d in app.archive.activeDocuments)
           if (!before.contains(d.id)) d,
       ];
-      if (toPay) {
-        for (final d in added) {
-          app.setToPay(d, true);
-        }
-      }
       if (!mounted) return;
       if (toPay && added.isNotEmpty) {
         setState(() => tab = 3);
@@ -790,8 +789,44 @@ class _HomeScreenState extends State<HomeScreen> {
     );
   }
 
+  /// Un file che non si riesce a importare: resta qui, non si butta.
+  Widget _failedTile(AppState app, QueueItem f) {
+    return ListTile(
+      contentPadding: EdgeInsets.zero,
+      leading: Icon(Icons.error_outline, color: Theme.of(context).colorScheme.error),
+      title: Text(f.name, maxLines: 1, overflow: TextOverflow.ellipsis),
+      subtitle: Text('Non importato: ${f.error}', maxLines: 3, overflow: TextOverflow.ellipsis),
+      trailing: PopupMenuButton<String>(
+        tooltip: 'Azioni sul file',
+        onSelected: (v) async {
+          try {
+            switch (v) {
+              case 'retry':
+                final m = await app.retryImport(f);
+                if (mounted && m.isNotEmpty) showMessage(context, m.join('\n'));
+              case 'save':
+                final ext = f.path.contains('.') ? f.path.split('.').last : 'pdf';
+                final name = f.name.toLowerCase().endsWith('.$ext') ? f.name : '${f.name}.$ext';
+                await FilePicker.saveFile(fileName: name, bytes: await File(f.path).readAsBytes());
+              case 'delete':
+                await app.discardImport(f);
+            }
+          } catch (e) {
+            if (mounted) showMessage(context, 'Errore: $e');
+          }
+        },
+        itemBuilder: (_) => const [
+          PopupMenuItem(value: 'retry', child: Text('Riprova')),
+          PopupMenuItem(value: 'save', child: Text('Salva sul telefono')),
+          PopupMenuItem(value: 'delete', child: Text('Elimina')),
+        ],
+      ),
+    );
+  }
+
   Widget _toFix(AppState app, List<(Document, DocQuestion?)> items) {
-    if (items.isEmpty && app.queued > 0) {
+    final failed = app.failedImports;
+    if (items.isEmpty && failed.isEmpty && app.queued > 0) {
       return EmptyState(
         icon: Icons.hourglass_top,
         text: app.queued == 1
@@ -799,7 +834,7 @@ class _HomeScreenState extends State<HomeScreen> {
             : '${app.queued} documenti in coda: li sto leggendo.\nSe chiudi l\'app, riprendono alla riapertura.',
       );
     }
-    if (items.isEmpty) {
+    if (items.isEmpty && failed.isEmpty) {
       return const EmptyState(
         icon: Icons.task_alt,
         text: 'Tutto sistemato.\nI nuovi documenti compaiono qui finché non li confermi.',
@@ -816,6 +851,7 @@ class _HomeScreenState extends State<HomeScreen> {
             title: Text(app.queued == 1 ? '1 documento in coda' : '${app.queued} documenti in coda'),
             subtitle: const Text('Se chiudi l\'app, la lettura riprende alla riapertura'),
           ),
+        for (final f in failed) _failedTile(app, f),
         Row(
           children: [
             Expanded(

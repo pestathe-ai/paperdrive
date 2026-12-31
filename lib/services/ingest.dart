@@ -101,6 +101,9 @@ class Ingestor {
     return OcrPage(imagePath: path, width: w, height: h, text: r.text, lines: lines);
   }
 
+  static String scanName(DateTime t) =>
+      'Scansione ${formatDate(t)} ${t.hour.toString().padLeft(2, '0')}.${t.minute.toString().padLeft(2, '0')}';
+
   /// Apre lo scanner di documenti di Google (ritaglio e raddrizzamento
   /// automatici). Restituisce null se l'utente annulla.
   Future<StagedInput?> scan() async {
@@ -123,8 +126,7 @@ class Ingestor {
       final now = DateTime.now();
       return StagedInput(
         pdfPath: pdfPath,
-        originalName:
-            'Scansione ${formatDate(now)} ${now.hour.toString().padLeft(2, '0')}.${now.minute.toString().padLeft(2, '0')}',
+        originalName: scanName(now),
         source: DocSource.scan,
         ocrImages: images,
       );

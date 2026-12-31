@@ -8,6 +8,7 @@ import 'package:path_provider/path_provider.dart';
 import '../core/archive.dart';
 import '../core/mail_rules.dart';
 import '../core/meaning.dart';
+import 'import_queue.dart';
 
 /// Impostazioni dell'app (restano sul telefono, non si sincronizzano).
 class Settings {
@@ -146,22 +147,10 @@ class Storage {
   File get _meaningFile => File(p.join(root.path, 'meanings.json'));
   File get _originalsFile => File(p.join(root.path, 'originals.json'));
   File get _foldersFile => File(p.join(root.path, 'drive_folders.json'));
-  File get _queueFile => File(p.join(root.path, 'queue.json'));
 
   /// File in attesa di essere archiviati: stanno qui (non nella cache), così
   /// se l'app si chiude a metà non si perdono e si riprendono alla riapertura.
-  String get queueDir => p.join(root.path, 'queue');
-
-  Future<List<Map<String, dynamic>>> loadQueue() async {
-    try {
-      if (await _queueFile.exists()) {
-        return [for (final e in jsonDecode(await _queueFile.readAsString()) as List) (e as Map).cast<String, dynamic>()];
-      }
-    } catch (_) {}
-    return [];
-  }
-
-  Future<void> saveQueue(List<Map<String, dynamic>> q) => _writeAtomic(_queueFile, jsonEncode(q));
+  late final ImportQueue queue = ImportQueue(File(p.join(root.path, 'queue.json')), p.join(root.path, 'queue'));
 
   /// Le cartelle che esistono su Drive (anche vuote), come percorsi.
   Future<List<List<String>>> loadDriveFolders() async {

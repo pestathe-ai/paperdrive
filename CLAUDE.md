@@ -31,6 +31,9 @@ volte trascritte male).
   non è pagato.
 - "Da importare": i file si trattano come quelli aggiunti dal telefono; le
   cartelle in cui stavano (es. Dropbox) non contano.
+- Ogni foto, file o condivisione passa dalla coda (`import_queue.dart`) PRIMA di
+  essere letta, ed esce solo a documento salvato: mai chiamare `_ingestAll`
+  direttamente e mai buttare un file che non si riesce a leggere.
 - Persona: prima i codici fiscali già noti, poi il nome, poi l'AI.
 - Ciò che l'app ha imparato vince sulle regole iniziali; l'AI crea categorie o
   tag solo finché ci sono meno di `Learner.minTraining` esempi.

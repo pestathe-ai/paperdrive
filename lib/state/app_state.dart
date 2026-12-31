@@ -33,10 +33,12 @@ import '../core/text_utils.dart';
 import '../core/workflows.dart';
 import '../services/ai_assistant.dart';
 import '../services/drive_sync.dart';
+import '../services/import_queue.dart';
 import '../services/ingest.dart';
 import '../services/mail_import.dart';
 import '../services/meaning_service.dart';
 import '../services/originals.dart';
+import '../services/share_receiver.dart';
 import '../services/storage.dart';
 
 /// Esito dell'importazione di un singolo file.
@@ -170,6 +172,9 @@ class AppState extends ChangeNotifier {
     if (retireEmptyLearnedPaths(archive) > 0) amounts++;
     if (amounts > 0) await storage.saveArchive(archive);
     await storage.clearTmp(all: true);
+    // Quando l'app va in secondo piano Android può chiuderla in ogni momento:
+    // le modifiche in attesa si salvano subito.
+    AppLifecycleListener(onHide: _flush);
     ready = true;
     notifyListeners();
     unawaited(_startup());
@@ -230,7 +235,8 @@ class AppState extends ChangeNotifier {
   Future<void> _startup() async {
     unawaited(retrain());
     // Documenti rimasti in coda l'ultima volta (app chiusa a metà).
-    if ((await storage.loadQueue()).isNotEmpty) {
+    await storage.queue.load();
+    if (storage.queue.next != null) {
       unawaited(processQueue().then((m) {
         if (m.isNotEmpty) shareResults.value = m;
       }));
@@ -292,6 +298,17 @@ class AppState extends ChangeNotifier {
     if (sync && settings.driveEnabled && settings.autoSync) {
       _syncTimer?.cancel();
       _syncTimer = Timer(const Duration(seconds: 8), () => syncNow(silent: true));
+    }
+  }
+
+  void _flush() {
+    if (_saveTimer?.isActive ?? false) {
+      _saveTimer!.cancel();
+      unawaited(storage.saveArchive(archive));
+    }
+    if (_meaningSaveTimer?.isActive ?? false) {
+      _meaningSaveTimer!.cancel();
+      unawaited(storage.saveMeanings(meanings));
     }
   }
 
@@ -363,10 +380,44 @@ class AppState extends ChangeNotifier {
   // Importazione
 
   /// Scansiona un documento con la fotocamera.
-  Future<List<String>> scanDocument() async {
+  Future<List<String>> scanDocument({bool toPay = false}) async {
+    // Se Android chiude l'app mentre lo scanner è aperto, la foto la salva il
+    // codice nativo e torna da [importScans].
+    await ShareReceiver.scanStarting(toPay: toPay);
     final input = await ingestor.scan();
     if (input == null) return const [];
-    return _ingestAll([input]);
+    // La foto non ha un originale: prima di leggerla (OCR, AI: anche un
+    // minuto) va al sicuro nella coda.
+    await storage.queue.add(
+      path: input.pdfPath,
+      name: input.originalName,
+      source: DocSource.scan.name,
+      images: input.ocrImages,
+      toPay: toPay,
+    );
+    return processQueue();
+  }
+
+  /// Foto fatte mentre Android aveva chiuso l'app: si riprendono qui.
+  Future<void> importScans(List<RescuedScan> scans) async {
+    for (final s in scans) {
+      await storage.queue.add(
+        path: s.path,
+        name: Ingestor.scanName(s.taken),
+        source: DocSource.scan.name,
+        images: s.images,
+        toPay: s.toPay,
+      );
+    }
+    _processInBackground();
+  }
+
+  /// Legge la coda senza far aspettare chi ha consegnato i file.
+  void _processInBackground() {
+    unawaited(processQueue().then((m) {
+      if (m.isNotEmpty) shareResults.value = m;
+      if (settings.driveEnabled && !readOnly) unawaited(syncNow(silent: true));
+    }));
   }
 
   /// Importa PDF o immagini dal telefono (anche da Drive o altre app).
@@ -383,19 +434,21 @@ class AppState extends ChangeNotifier {
       allowedExtensions: pickerExtensions,
     );
     if (files.isEmpty) return const [];
-    final staged = <StagedInput>[];
+    final copies = <(String, String, String?)>[];
     final errors = <String>[];
+    busy = 'Preparazione…';
+    notifyListeners();
     for (final f in files) {
-      busy = 'Preparazione di ${f.name}…';
-      notifyListeners();
       try {
-        staged.addAll(await _stage(f.name, await f.readAsBytes()));
+        final tmp = storage.tmpPath('${newId()}${p.extension(f.name)}');
+        await File(tmp).writeAsBytes(await f.readAsBytes(), flush: true);
+        copies.add((tmp, f.name, null));
       } catch (e) {
         errors.add('${f.name}: $e');
       }
     }
     busy = null;
-    return [...errors, ...await _ingestAll(staged)];
+    return [...errors, ...await _importCopies(copies, source: DocSource.file)];
   }
 
   /// Prepara un file di qualsiasi formato supportato: PDF e immagini sul
@@ -464,6 +517,7 @@ class AppState extends ChangeNotifier {
     String prefix = '',
     MailItem? mailItem,
     List<String>? folders,
+    bool resumed = false,
   }) async {
     final c = archive.config;
     var parts = <(StagedInput, int?)>[(input, null)];
@@ -484,22 +538,30 @@ class AppState extends ChangeNotifier {
     }
     final out = <IngestResult>[];
     for (final (part, asn) in parts) {
-      out.add(await _ingestOne(part, prefix: prefix, mailItem: mailItem, asn: asn, folders: folders));
+      out.add(await _ingestOne(part, prefix: prefix, mailItem: mailItem, asn: asn, folders: folders, resumed: resumed));
     }
     return out;
   }
 
-  Future<List<String>> _ingestAll(List<StagedInput> inputs) async {
-    final messages = <String>[];
+  /// Importa i file preparati. Con [light] si salvano e basta (niente OCR né
+  /// AI): serve quando la lettura completa non riesce.
+  Future<List<IngestResult>> _ingestAll(
+    List<StagedInput> inputs, {
+    bool light = false,
+    bool resumed = false,
+  }) async {
+    final results = <IngestResult>[];
     // Prima di classificare, il classificatore deve conoscere le ultime correzioni.
     busy = 'Preparazione…';
     notifyListeners();
-    await retrain();
+    if (!light) await retrain();
     try {
       for (var i = 0; i < inputs.length; i++) {
         final prefix = inputs.length > 1 ? '(${i + 1}/${inputs.length}) ' : '';
-        for (final r in await _ingestSplitting(inputs[i], prefix: prefix)) {
-          messages.add(r.message);
+        if (light) {
+          results.add(await _ingestOne(inputs[i], prefix: prefix, light: true, resumed: resumed));
+        } else {
+          results.addAll(await _ingestSplitting(inputs[i], prefix: prefix, resumed: resumed));
         }
       }
     } finally {
@@ -508,7 +570,7 @@ class AppState extends ChangeNotifier {
       unawaited(storage.clearTmp());
       unawaited(ai.release());
     }
-    return messages;
+    return results;
   }
 
   Future<IngestResult> _ingestOne(
@@ -518,13 +580,15 @@ class AppState extends ChangeNotifier {
     int? asn,
     bool checkDuplicates = true,
     List<String>? folders,
+    bool light = false,
+    bool resumed = false,
   }) async {
     busy = '$prefix${input.originalName}: analisi…';
     notifyListeners();
     try {
       final analysis = await ingestor.analyze(
         input,
-        ocr: settings.ocrEnabled,
+        ocr: settings.ocrEnabled && !light,
         status: (s) {
           busy = '$prefix$s';
           notifyListeners();
@@ -532,18 +596,19 @@ class AppState extends ChangeNotifier {
       );
       final doc = analysis.doc;
       final dup = archive.duplicateOf(doc.checksum);
-      if (checkDuplicates && dup != null && settings.skipDuplicates) {
+      // Un file ripreso dopo una chiusura può essere già in archivio: mai due volte.
+      if (checkDuplicates && dup != null && (settings.skipDuplicates || resumed)) {
         return IngestResult('${input.originalName}: già presente come "${dup.title}"');
       }
       AiResult? aiResult;
       final model = aiModel;
-      if (model != null && doc.content.trim().length >= 20 && !_sureWithoutAi(doc)) {
+      if (!light && model != null && doc.content.trim().length >= 20 && !_sureWithoutAi(doc)) {
         busy = '$prefix${input.originalName}: l\'AI sta leggendo il documento…';
         notifyListeners();
         aiResult = await ai.analyze(model, buildAiPrompt(archive, doc));
       }
       Float32List? meaning;
-      if (settings.meaningEnabled && doc.content.trim().length >= 20) {
+      if (!light && settings.meaningEnabled && doc.content.trim().length >= 20) {
         meaning = await meaningNet.embed(meaningText(doc));
         if (meaning != null) {
           meanings.put(doc, meaning);
@@ -551,6 +616,7 @@ class AppState extends ChangeNotifier {
         }
       }
       _prepare(doc, mailItem: mailItem, asn: asn, ai: aiResult, folders: folders, meaning: meaning);
+      if (light) doc.log('Salvato senza leggere il testo (la lettura non riusciva)');
       if (analysis.ocrPages.isNotEmpty && settings.makeArchive) {
         busy = '${prefix}Creazione della versione PDF/A…';
         notifyListeners();
@@ -1564,8 +1630,8 @@ class AppState extends ChangeNotifier {
   // Condividi verso l'app
 
   /// File ricevuti da "Condividi" o "Apri con": li archivia subito.
-  Future<List<String>> importShared(List<(String, String, String?)> files) async {
-    if (files.isEmpty) return const [];
+  Future<void> importShared(List<(String, String, String?)> files) async {
+    if (files.isEmpty) return;
     if (readOnly) {
       for (final (path, _, _) in files) {
         try {
@@ -1574,104 +1640,147 @@ class AppState extends ChangeNotifier {
       }
       final msg = ['Archivio in sola lettura: file non importati'];
       shareResults.value = msg;
-      return msg;
+      return;
     }
-    final messages = await _importCopies(files, source: DocSource.share);
-    shareResults.value = messages;
-    if (settings.driveEnabled) unawaited(syncNow(silent: true));
-    return messages;
+    // Si aspetta solo che i file siano al sicuro nella coda: così quelli
+    // condivisi durante una lettura non restano in memoria.
+    final errors = await _enqueue(files, source: DocSource.share);
+    if (errors.isNotEmpty) shareResults.value = errors;
+    _processInBackground();
   }
 
   /// Importa file copiati nella cache (dal selettore o da "Condividi"), uno
   /// alla volta, e ricorda da quale originale viene ogni documento: se
   /// attivato, l'originale si elimina quando il documento è su Drive.
   Future<List<String>> _importCopies(List<(String, String, String?)> files, {required DocSource source}) async {
-    // Prima di tutto i file vanno nella coda sul telefono: se l'app viene
-    // chiusa mentre li legge, alla riapertura si riprendono da lì.
-    final queue = await storage.loadQueue();
-    await Directory(storage.queueDir).create(recursive: true);
+    final errors = await _enqueue(files, source: source);
+    return [...errors, ...await processQueue()];
+  }
+
+  /// Mette i file al sicuro nella coda sul telefono. Restituisce gli errori.
+  Future<List<String>> _enqueue(List<(String, String, String?)> files, {required DocSource source}) async {
+    final errors = <String>[];
     for (final (path, name, uri) in files) {
-      final dest = p.join(storage.queueDir, '${newId()}${p.extension(name)}');
       try {
-        try {
-          await File(path).rename(dest);
-        } catch (_) {
-          await File(path).copy(dest);
-          await File(path).delete();
-        }
-        queue.add({'p': dest, 'n': name, 'u': uri, 's': source.name, 'a': 0});
-      } catch (_) {}
+        await storage.queue.add(path: path, name: name, source: source.name, uri: uri);
+      } catch (e) {
+        errors.add('$name: $e');
+      }
     }
-    await storage.saveQueue(queue);
-    queued = queue.length;
     notifyListeners();
-    return processQueue();
+    return errors;
   }
 
   /// Documenti in coda, non ancora letti e archiviati.
-  int queued = 0;
+  int get queued => storage.queue.waiting;
+
+  /// File che non si riesce a importare: restano sul telefono finché non
+  /// decidi tu.
+  List<QueueItem> get failedImports => storage.queue.failed;
+
+  Future<List<String>> retryImport(QueueItem item) async {
+    await storage.queue.retry(item);
+    return processQueue();
+  }
+
+  Future<void> discardImport(QueueItem item) async {
+    await storage.queue.remove(item);
+    notifyListeners();
+  }
+
   Future<List<String>>? _queueRun;
 
   /// Archivia i file in coda, uno alla volta (anche quelli rimasti da una
   /// volta in cui l'app è stata chiusa a metà).
-  Future<List<String>> processQueue() => _queueRun ??= _runQueue().whenComplete(() => _queueRun = null);
+  Future<List<String>> processQueue() => _queueRun ??= _runQueue();
 
   Future<List<String>> _runQueue() async {
     final messages = <String>[];
-    while (true) {
-      final queue = await storage.loadQueue();
-      queued = queue.length;
-      notifyListeners();
-      if (queue.isEmpty || readOnly) break;
-      final item = queue.first;
-      final path = '${item['p']}';
-      final name = '${item['n']}';
-      final uri = item['u'] as String?;
-      final source = DocSource.values.where((s) => s.name == item['s']).firstOrNull ?? DocSource.share;
-      // Un file che ha già fatto chiudere l'app 3 volte non si riprova.
-      final attempts = (item['a'] as num?)?.toInt() ?? 0;
-      item['a'] = attempts + 1;
-      await storage.saveQueue(queue);
-      try {
-        if (attempts >= 3) {
-          messages.add('$name: non riesco a leggerlo, saltato');
-        } else if (!await File(path).exists()) {
-          messages.add('$name: file non più disponibile');
-        } else {
-          final bytes = await File(path).readAsBytes();
-          final before = archive.documents.keys.toSet();
-          final staged = await _stage(name, bytes, source: source);
-          messages.addAll(await _ingestAll(staged));
-          // Salvato subito: da qui il documento non si perde più.
-          await storage.saveArchive(archive);
-          if (uri != null && settings.deleteOriginals) {
-            final ids = archive.documents.keys.where((k) => !before.contains(k)).toList();
-            // Già in archivio (duplicato): conta il documento che c'era.
-            if (ids.isEmpty) {
-              final dup = archive.duplicateOf(Ingestor.checksumOf(bytes));
-              if (dup != null) ids.add(dup.id);
-            }
-            if (ids.isNotEmpty) {
-              final originals = await storage.loadOriginals();
-              originals[uri] = ids;
-              await storage.saveOriginals(originals);
-            }
-          }
-        }
-      } catch (e) {
-        messages.add('$name: $e');
-      } finally {
-        final now = await storage.loadQueue();
-        now.removeWhere((e) => e['p'] == path);
-        await storage.saveQueue(now);
+    try {
+      await storage.queue.load();
+      while (true) {
+        notifyListeners();
+        final item = storage.queue.next;
+        if (item == null || readOnly) break;
+        item.attempts++;
         try {
-          await File(path).delete();
-        } catch (_) {}
+          await storage.queue.save();
+          messages.addAll(await _importQueued(item));
+          await storage.queue.remove(item);
+        } catch (e) {
+          // Il file resta in coda, da parte: non si butta mai.
+          item.error = '$e'.replaceFirst('Exception: ', '');
+          messages.add('${item.name}: ${item.error}. Il file resta in "Da sistemare"');
+          try {
+            await storage.queue.save();
+          } catch (_) {}
+        }
       }
+    } finally {
+      // Subito dopo l'ultimo controllo della coda, senza attese in mezzo: un
+      // file aggiunto adesso fa partire una nuova lettura.
+      _queueRun = null;
     }
-    queued = 0;
     notifyListeners();
     return messages;
+  }
+
+  /// Importa un file della coda. Se torna senza errori il documento è
+  /// salvato in archivio (o c'era già).
+  Future<List<String>> _importQueued(QueueItem item) async {
+    if (!await File(item.path).exists()) {
+      // Già archiviato la volta scorsa, un attimo prima della chiusura.
+      return [if (item.attempts <= 1) '${item.name}: file non più disponibile'];
+    }
+    if (item.attempts > 5) throw Exception('non riesco a leggerlo');
+    // L'app è già stata chiusa due volte mentre lo leggeva: lo si salva
+    // senza leggere il testo, che si può rifare dal documento.
+    var light = item.attempts > 2;
+    final resumed = item.attempts > 1;
+    final source = DocSource.values.where((s) => s.name == item.source).firstOrNull ?? DocSource.share;
+    final bytes = await File(item.path).readAsBytes();
+    Future<List<StagedInput>> stage() async {
+      if (source != DocSource.scan) return _stage(item.name, bytes, source: source);
+      final pdf = await ingestor.stagePdfBytes(bytes, item.name, source: source);
+      return [
+        StagedInput(pdfPath: pdf.pdfPath, originalName: item.name, source: source, ocrImages: item.images),
+      ];
+    }
+
+    var results = await _ingestAll(await stage(), light: light, resumed: resumed);
+    if (!light && results.isNotEmpty && results.every((r) => !r.ok)) {
+      light = true;
+      results = await _ingestAll(await stage(), light: true, resumed: resumed);
+    }
+    final docs = [
+      for (final r in results)
+        if (r.doc != null) r.doc!,
+    ];
+    if (item.toPay && docs.isNotEmpty) {
+      docs.forEach(markToPay);
+      changed();
+    }
+    // Salvato subito: da qui il documento non si perde più.
+    await storage.saveArchive(archive);
+    final bad = results.where((r) => !r.ok).toList();
+    if (bad.isNotEmpty) throw Exception(bad.map((r) => r.message).join('; '));
+    if (item.uri != null && settings.deleteOriginals) {
+      final ids = [for (final d in docs) d.id];
+      // Già in archivio (duplicato): conta il documento che c'era.
+      if (ids.isEmpty) {
+        final dup = archive.duplicateOf(Ingestor.checksumOf(bytes));
+        if (dup != null) ids.add(dup.id);
+      }
+      if (ids.isNotEmpty) {
+        final originals = await storage.loadOriginals();
+        originals[item.uri!] = ids;
+        await storage.saveOriginals(originals);
+      }
+    }
+    return [
+      for (final r in results) r.message,
+      if (light && docs.isNotEmpty) 'Testo non letto: puoi rileggerlo dal menu del documento',
+    ];
   }
 
   /// Elimina gli originali dei documenti già arrivati su Drive. Restituisce

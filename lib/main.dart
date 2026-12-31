@@ -12,7 +12,7 @@ Future<void> main() async {
   runApp(PaperdriveApp(state: state));
   await state.init();
   // "Condividi" / "Apri con" da altre app: archiviazione automatica.
-  ShareReceiver(state.importShared).start();
+  ShareReceiver(state.importShared, state.importScans).start();
 }
 
 class PaperdriveApp extends StatelessWidget {

@@ -7,6 +7,7 @@ import android.net.Uri
 import android.os.Build
 import android.provider.DocumentsContract
 import android.provider.OpenableColumns
+import com.google.mlkit.vision.documentscanner.GmsDocumentScanningResult
 import io.flutter.embedding.android.FlutterActivity
 import io.flutter.embedding.engine.FlutterEngine
 import io.flutter.plugin.common.MethodChannel
@@ -24,6 +25,11 @@ class MainActivity : FlutterActivity() {
     private var pickResult: MethodChannel.Result? = null
     private val pickRequest = 4711
 
+    // Codice usato dal plugin google_mlkit_document_scanner.
+    private val scanRequest = 0x362738
+    private var scanLive = false
+    private val scansTaken = mutableSetOf<String>()
+
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
         super.configureFlutterEngine(flutterEngine)
         val ch = MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "paperdrive/share")
@@ -32,7 +38,16 @@ class MainActivity : FlutterActivity() {
                 "takePending" -> {
                     val out = ArrayList<Map<String, String>>(pending)
                     pending.clear()
+                    out.addAll(rescuedScans())
                     result.success(out)
+                }
+                // Sta per aprirsi lo scanner: finché questa schermata vive, il
+                // risultato lo riceve Flutter.
+                "scanStarting" -> {
+                    scanLive = true
+                    getPreferences(MODE_PRIVATE).edit()
+                        .putBoolean("scanToPay", call.argument<Boolean>("toPay") == true).commit()
+                    result.success(null)
                 }
                 // Scelta dei file con il selettore di Android: si tiene il
                 // permesso di modificarli, così dopo l'archiviazione si può
@@ -115,6 +130,14 @@ class MainActivity : FlutterActivity() {
     @Deprecated("Deprecated in Java")
     override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
         super.onActivityResult(requestCode, resultCode, data)
+        if (requestCode == scanRequest) {
+            // Scanner aperto da una schermata che Android ha poi chiuso: il
+            // plugin non aspetta più il risultato, la foto si salva qui.
+            val live = scanLive
+            scanLive = false
+            if (!live && resultCode == RESULT_OK && rescueScan(data)) channel?.invokeMethod("shared", null)
+            return
+        }
         if (requestCode != pickRequest) return
         val res = pickResult ?: return
         pickResult = null
@@ -141,6 +164,51 @@ class MainActivity : FlutterActivity() {
             }
             runOnUiThread { res.success(out) }
         }.start()
+    }
+
+    private fun scansDir() = File(filesDir, "scans")
+
+    /** Copia la scansione in una cartella che non viene svuotata. */
+    private fun rescueScan(data: Intent?): Boolean {
+        return try {
+            val r = GmsDocumentScanningResult.fromActivityResultIntent(data) ?: return false
+            val pdf = r.pdf?.uri ?: return false
+            val id = System.currentTimeMillis().toString()
+            val part = File(scansDir(), "$id.part").apply { mkdirs() }
+            fun save(u: Uri, name: String) {
+                contentResolver.openInputStream(u)!!.use { i -> File(part, name).outputStream().use { i.copyTo(it) } }
+            }
+            save(pdf, "scan.pdf")
+            r.pages?.forEachIndexed { k, page -> save(page.imageUri, "%03d.jpg".format(java.util.Locale.ROOT, k)) }
+            if (getPreferences(MODE_PRIVATE).getBoolean("scanToPay", false)) File(part, "topay").createNewFile()
+            part.renameTo(File(scansDir(), id))
+        } catch (e: Exception) {
+            false
+        }
+    }
+
+    /** Scansioni salvate e non ancora prese da Flutter (ognuna una volta per avvio). */
+    private fun rescuedScans(): List<Map<String, String>> {
+        val out = mutableListOf<Map<String, String>>()
+        for (d in scansDir().listFiles()?.sortedBy { it.name } ?: emptyList()) {
+            if (d.name.endsWith(".part") || d.name in scansTaken) continue
+            val pdf = File(d, "scan.pdf")
+            if (!pdf.exists()) {
+                // Già passata nella coda dell'app.
+                d.deleteRecursively()
+                continue
+            }
+            scansTaken.add(d.name)
+            val images = d.listFiles { f -> f.name.endsWith(".jpg") }?.map { it.absolutePath }?.sorted() ?: emptyList()
+            out.add(mapOf(
+                "kind" to "scan",
+                "path" to pdf.absolutePath,
+                "images" to images.joinToString("\n"),
+                "taken" to d.name,
+                "toPay" to if (File(d, "topay").exists()) "1" else "0",
+            ))
+        }
+        return out
     }
 
     override fun onNewIntent(intent: Intent) {

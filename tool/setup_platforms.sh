@@ -117,6 +117,10 @@ for G in android/app/build.gradle.kts android/app/build.gradle; do
     if ! grep -q 'checkReleaseBuilds' "$G"; then
       printf '\nandroid {\n    lint {\n        checkReleaseBuilds = false\n        abortOnError = false\n    }\n}\n' >> "$G"
     fi
+    # MainActivity legge il risultato dello scanner se l'app era stata chiusa.
+    if ! grep -q 'mlkit-document-scanner' "$G"; then
+      printf '\ndependencies {\n    implementation("com.google.android.gms:play-services-mlkit-document-scanner:16.0.0")\n}\n' >> "$G"
+    fi
   fi
 done
 
