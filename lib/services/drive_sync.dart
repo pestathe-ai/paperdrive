@@ -978,8 +978,14 @@ class DriveSync {
             ..parents = [parent]
             ..properties = _props(root, d, archived, name: driveName, parent: parent, path: pathKey),
           uploadMedia: _media(bytes, 'application/pdf'),
-          $fields: 'id',
+          $fields: 'id,size',
         );
+        // Dopo il caricamento il PDF può essere tolto dal telefono: prima si
+        // controlla che su Drive sia arrivato intero.
+        if (int.tryParse(created.size ?? '') != bytes.length) {
+          await api.files.update(drive.File()..trashed = true, created.id!, $fields: 'id');
+          throw StateError('"$driveName" non è arrivato intero su Drive (${created.size} di ${bytes.length} byte)');
+        }
         remoteFiles[name] = _Remote(created.id!, driveName, [parent], null, true);
         placed.add(parent);
         uploaded++;
@@ -1154,8 +1160,47 @@ class DriveSync {
         final f = await _find(api, root, fileName);
         if (f == null) return false;
         final bytes = await _download(api, f.id);
-        await storage.docFile(fileName).writeAsBytes(bytes, flush: true);
+        await _writeWhole(storage.docFile(fileName), bytes);
         return true;
+      });
+
+  /// Il file compare solo quando è completo: un download interrotto non
+  /// deve sembrare il documento intero.
+  static Future<void> _writeWhole(File target, List<int> bytes) async {
+    final part = File('${target.path}.part');
+    await part.writeAsBytes(bytes, flush: true);
+    await part.rename(target.path);
+  }
+
+  /// Scarica diversi PDF nella cartella [dir] (per il backup). Restituisce
+  /// quelli riusciti.
+  Future<Set<String>> fetchFiles(
+    List<String> names, {
+    required String? folderId,
+    required String dir,
+    void Function(int done)? progress,
+  }) =>
+      _withApi((api) async {
+        final root = folderId ?? await _ownFolder(api);
+        final (files, _) = await _remoteFiles(api, root);
+        final ok = <String>{};
+        var n = 0;
+        for (final name in names) {
+          final f = files[name];
+          if (f != null) {
+            for (var attempt = 0; attempt < 2; attempt++) {
+              try {
+                await _writeWhole(File('$dir/$name'), await _download(api, f.id));
+                ok.add(name);
+                break;
+              } catch (_) {
+                // Un file che non si scarica non ferma gli altri.
+              }
+            }
+          }
+          progress?.call(++n);
+        }
+        return ok;
       });
 
   // ------------------------------------------------------------------

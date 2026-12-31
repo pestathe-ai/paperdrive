@@ -90,7 +90,7 @@ void main() {
       final c = NamedEntity(name: detectIssuer(d.content)!);
       a.correspondents[c.id] = c;
       d.correspondentId = c.id;
-      expect(autoTitle(a, d), 'Estratto conto condominiale ordinaria 2025/2026 - Arch. Luca Bianchi');
+      expect(autoTitle(a, d), 'Estratto conto condominiale ordinaria 2025/2026 prima rata - Arch. Luca Bianchi');
       expect(drivePath(a, d).$1, ['Casa', '2025']);
     });
   });

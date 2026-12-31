@@ -5,6 +5,7 @@ import '../core/models.dart';
 import '../services/ai_assistant.dart';
 import '../services/meaning_service.dart' show MeaningService;
 import '../state/app_state.dart';
+import 'backup_screen.dart';
 import 'widgets.dart';
 
 /// Dati da inserire su Google Cloud per collegare Drive.
@@ -391,6 +392,17 @@ class _SettingsScreenState extends State<SettingsScreen> {
                 onTap: () => copy('SHA-1', signingSha1),
               ),
             ],
+          ),
+          const Divider(height: 32),
+          _section(theme, 'Backup'),
+          ListTile(
+            leading: const Icon(Icons.backup_outlined),
+            title: const Text('Backup e ripristino'),
+            subtitle: Text(s.lastBackup == null
+                ? 'Una copia di tutto da mandare dove vuoi: altro cloud, email, computer'
+                : 'Ultimo: ${formatDate(DateTime.fromMillisecondsSinceEpoch(s.lastBackup!))}'),
+            trailing: const Icon(Icons.chevron_right),
+            onTap: () => Navigator.push(context, MaterialPageRoute<void>(builder: (_) => const BackupScreen())),
           ),
           const Divider(height: 32),
           _section(theme, 'Importazione'),

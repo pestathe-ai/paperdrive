@@ -325,6 +325,9 @@ Map<String, String> placeholderValues(Archive a, Document d, {bool facts = false
     if (f != null) '{amount}': f.amountUseful ? f.amount! : '',
     if (f != null) '{importo}': f.amount ?? '',
     if (f != null) '{numero}': f.number ?? '',
+    if (f != null) '{rata}': f.installment?.label ?? '',
+    if (f != null) '{spesa}': f.expenseItem ?? '',
+    if (f != null) '{esercizio}': f.exercise ?? '',
   };
 }
 
@@ -345,7 +348,7 @@ String fillPlaceholders(
   final values = placeholderValues(
     a,
     d,
-    facts: RegExp(r'\{(kind|details|amount|importo|numero)\}').hasMatch(template),
+    facts: RegExp(r'\{(kind|details|amount|importo|numero|rata|spesa|esercizio)\}').hasMatch(template),
   );
   String c(String v) => clean == null ? v : clean(v);
   var out = template;

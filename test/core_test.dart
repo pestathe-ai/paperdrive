@@ -742,7 +742,7 @@ Movimenti dal               01/06/2025            al         31/05/2026
       final c = NamedEntity(name: detectIssuer(ec)!);
       a.correspondents[c.id] = c;
       d.correspondentId = c.id;
-      expect(autoTitle(a, d), 'Estratto conto condominiale ordinaria 2025/2026 - Arch. Luca Bianchi');
+      expect(autoTitle(a, d), 'Estratto conto condominiale ordinaria 2025/2026 prima rata - Arch. Luca Bianchi');
     });
 
     test('regole predefinite aggiornate se mai modificate', () {

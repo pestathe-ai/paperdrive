@@ -291,6 +291,15 @@ class MailConfig {
         'result': lastResult,
       };
 
+  /// Come [toJson], ma senza le password: per il backup.
+  Map<String, dynamic> withoutPasswords() {
+    final j = toJson();
+    for (final a in j['accounts'] as List) {
+      (a as Map)['pass'] = '';
+    }
+    return j;
+  }
+
   static MailConfig fromJson(Map<String, dynamic> j) {
     final c = MailConfig();
     for (final a in (j['accounts'] as List?) ?? const []) {

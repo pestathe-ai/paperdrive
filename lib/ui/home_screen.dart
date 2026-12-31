@@ -11,6 +11,7 @@ import '../core/text_utils.dart' show folderKey;
 import '../services/import_queue.dart' show QueueItem;
 import '../state/app_state.dart';
 import 'ask_screen.dart';
+import 'backup_screen.dart';
 import 'document_screen.dart';
 import 'drive_import_screen.dart';
 import 'filter_sheet.dart';
@@ -1166,6 +1167,11 @@ class _HomeScreenState extends State<HomeScreen> {
               leading: const Icon(Icons.mail_outline),
               title: const Text('Importazione da email'),
               onTap: () => go(const MailScreen()),
+            ),
+            ListTile(
+              leading: const Icon(Icons.backup_outlined),
+              title: const Text('Backup e ripristino'),
+              onTap: () => go(const BackupScreen()),
             ),
             ListTile(
               leading: const Icon(Icons.group_outlined),

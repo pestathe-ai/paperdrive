@@ -45,6 +45,8 @@ class Settings {
   bool autoFile = true;
 
   /// Cartelle eliminate nell'app ma non ancora tolte da Drive (si riprova).
+  /// Quando è stato fatto l'ultimo backup (condiviso o salvato).
+  int? lastBackup;
   List<String> pendingFolderDeletes = [];
 
   /// Recupero (una volta) dei documenti finiti nel cestino per errore.
@@ -92,6 +94,7 @@ class Settings {
         'restAT': restoredAutoTrash,
         'autoFile': autoFile,
         'pendDel': pendingFolderDeletes,
+        'lastBackup': lastBackup,
       };
 
   static Settings fromJson(Map<String, dynamic> j) => Settings()
@@ -119,6 +122,7 @@ class Settings {
     ..personFirst = j['personFirst'] as bool? ?? false
     ..restoredAutoTrash = j['restAT'] as bool? ?? false
     ..autoFile = j['autoFile'] as bool? ?? true
+    ..lastBackup = (j['lastBackup'] as num?)?.toInt()
     ..pendingFolderDeletes = [for (final e in (j['pendDel'] as List? ?? const [])) '$e'];
 }
 
@@ -140,6 +144,15 @@ class Storage {
   String get docsDir => p.join(root.path, 'docs');
   String get thumbsDir => p.join(root.path, 'thumbs');
   String get tmpDir => p.join(root.path, 'tmp');
+
+  /// Backup pronti da condividere: si svuota al prossimo backup e all'avvio.
+  String get backupDir => p.join(root.path, 'backup');
+
+  Future<Directory> freshBackupDir() async {
+    final d = Directory(backupDir);
+    if (await d.exists()) await d.delete(recursive: true);
+    return d.create(recursive: true);
+  }
   File get _indexFile => File(p.join(root.path, 'index.json'));
   File get _settingsFile => File(p.join(root.path, 'settings.json'));
   File get _mailFile => File(p.join(root.path, 'mail.json'));

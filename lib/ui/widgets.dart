@@ -128,6 +128,7 @@ Future<String?> askText(
   String initial = '',
   String label = 'Nome',
   bool multiline = false,
+  bool secret = false,
 }) {
   final ctrl = TextEditingController(text: initial);
   return showDialog<String>(
@@ -139,14 +140,15 @@ Future<String?> askText(
         autofocus: true,
         minLines: multiline ? 3 : 1,
         maxLines: multiline ? 8 : 1,
-        textCapitalization: TextCapitalization.sentences,
+        obscureText: secret,
+        textCapitalization: secret ? TextCapitalization.none : TextCapitalization.sentences,
         decoration: InputDecoration(labelText: label),
-        onSubmitted: multiline ? null : (v) => Navigator.pop(c, v.trim()),
+        onSubmitted: multiline ? null : (v) => Navigator.pop(c, secret ? v : v.trim()),
       ),
       actions: [
         TextButton(onPressed: () => Navigator.pop(c), child: const Text('Annulla')),
         FilledButton(
-          onPressed: () => Navigator.pop(c, ctrl.text.trim()),
+          onPressed: () => Navigator.pop(c, secret ? ctrl.text : ctrl.text.trim()),
           child: const Text('OK'),
         ),
       ],

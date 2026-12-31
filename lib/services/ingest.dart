@@ -34,6 +34,7 @@ class StagedInput {
     required this.originalName,
     required this.source,
     this.ocrImages = const [],
+    this.checksum,
   });
 
   final String pdfPath;
@@ -42,6 +43,10 @@ class StagedInput {
 
   /// Immagini delle pagine da leggere con l'OCR (es. dalla scansione).
   final List<String> ocrImages;
+
+  /// Impronta del file di partenza. Foto e testi diventano un PDF diverso a
+  /// ogni conversione: per riconoscere i doppioni conta il file di partenza.
+  final String? checksum;
 }
 
 /// Risultato dell'analisi: il documento e, se c'è stato OCR, le pagine lette.
@@ -174,7 +179,8 @@ class Ingestor {
       case FileKind.image:
         final img = storage.tmpPath('${newId()}$ext');
         await File(img).writeAsBytes(bytes, flush: true);
-        return StagedInput(pdfPath: await imagesToPdf([img]), originalName: name, source: source, ocrImages: [img]);
+        return StagedInput(
+            pdfPath: await imagesToPdf([img]), originalName: name, source: source, ocrImages: [img], checksum: checksumOf(bytes));
       case FileKind.otherImage:
         // HEIC delle foto, WEBP, GIF, BMP, AVIF: li decodifica Android.
         final src = storage.tmpPath('${newId()}$ext');
@@ -185,7 +191,8 @@ class Ingestor {
         } on PlatformException catch (e) {
           throw Exception('immagine non leggibile (${e.message})');
         }
-        return StagedInput(pdfPath: await imagesToPdf([jpg]), originalName: name, source: source, ocrImages: [jpg]);
+        return StagedInput(
+            pdfPath: await imagesToPdf([jpg]), originalName: name, source: source, ocrImages: [jpg], checksum: checksumOf(bytes));
       case FileKind.tiff:
         final pages = <String>[];
         final decoded = imglib.decodeTiff(bytes);
@@ -195,7 +202,8 @@ class Ingestor {
           await File(path).writeAsBytes(imglib.encodeJpg(frame, quality: 90), flush: true);
           pages.add(path);
         }
-        return StagedInput(pdfPath: await imagesToPdf(pages), originalName: name, source: source, ocrImages: pages);
+        return StagedInput(
+            pdfPath: await imagesToPdf(pages), originalName: name, source: source, ocrImages: pages, checksum: checksumOf(bytes));
       case FileKind.text:
         String body;
         try {
@@ -203,7 +211,7 @@ class Ingestor {
         } catch (_) {
           body = const Latin1Decoder().convert(bytes);
         }
-        return textToPdf(name: name, title: p.basenameWithoutExtension(name), header: const [], body: body, source: source);
+        return textToPdf(name: name, title: p.basenameWithoutExtension(name), header: const [], body: body, source: source, checksum: checksumOf(bytes));
       case FileKind.mail:
       case FileKind.office:
       case FileKind.unsupported:
@@ -227,6 +235,7 @@ class Ingestor {
     required List<(String, String)> header,
     required String body,
     DocSource source = DocSource.mail,
+    String? checksum,
   }) async {
     final f = await font();
     final doc = pw.Document(title: title, creator: 'Paperdrive', producer: 'Paperdrive');
@@ -246,7 +255,7 @@ class Ingestor {
     ));
     final path = storage.tmpPath('${newId()}.pdf');
     await File(path).writeAsBytes(await doc.save(), flush: true);
-    return StagedInput(pdfPath: path, originalName: name, source: source);
+    return StagedInput(pdfPath: path, originalName: name, source: source, checksum: checksum);
   }
 
   /// Testo già presente nel PDF (PDF digitali).
@@ -429,6 +438,7 @@ class Ingestor {
             originalName: input.originalName,
             source: input.source,
             ocrImages: images,
+            checksum: input.checksum,
           ),
           parts.first.asn,
         ),
@@ -436,6 +446,7 @@ class Ingestor {
     }
     final base = p.basenameWithoutExtension(input.originalName);
     final out = <(StagedInput, int?)>[];
+    final origin = input.checksum ?? checksumOf(await File(input.pdfPath).readAsBytes());
     var k = 0;
     for (final part in parts) {
       k++;
@@ -446,6 +457,7 @@ class Ingestor {
           originalName: '$base (parte $k).pdf',
           source: input.source,
           ocrImages: [for (final i in part.pages) images[i]],
+          checksum: checksumOf(Uint8List.fromList('$origin:${part.pages.join(',')}'.codeUnits)),
         ),
         part.asn,
       ));
@@ -528,7 +540,7 @@ class Ingestor {
       content: text,
       originalName: input.originalName,
       pageCount: pages,
-      checksum: checksumOf(bytes),
+      checksum: input.checksum ?? checksumOf(bytes),
       fileSize: bytes.length,
       source: input.source,
     );

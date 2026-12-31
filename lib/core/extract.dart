@@ -3,6 +3,7 @@
 /// Serve a dare nomi descrittivi in automatico.
 library;
 
+import 'installments.dart';
 import 'text_utils.dart';
 
 /// Un tipo specifico di documento.
@@ -34,6 +35,7 @@ const List<DocKind> documentKinds = [
   DocKind('Convocazione assemblea condominiale', 'st-casa', ['convocazione assemblea', 'avviso di convocazione', 'ordine del giorno', 'prima convocazione', 'seconda convocazione']),
   DocKind('Verbale di assemblea condominiale', 'st-casa', ['verbale di assemblea', 'verbale dell\'assemblea', 'assemblea condominiale', 'l\'assemblea delibera']),
   DocKind('Preventivo condominiale', 'st-casa', ['preventivo di gestione', 'riparto preventivo', 'bilancio preventivo', 'riparto spese']),
+  DocKind('Spese condominiali', 'st-casa', ['spese condominiali', 'rata condominiale', 'quota condominiale', 'quote condominiali', 'oneri condominiali']),
   DocKind('Contratto di locazione', 'st-casa', ['contratto di locazione', 'locazione ad uso abitativo', 'contratto di affitto', 'canone di locazione', 'il locatore', 'il conduttore', 'cedolare secca']),
   DocKind('Registrazione contratto di locazione', 'st-casa', ['modello rli', 'registrazione del contratto', 'ricevuta di registrazione']),
   DocKind('Atto di compravendita', 'st-casa', ['atto di compravendita', 'compravendita immobiliare', 'rogito', 'atto di acquisto', 'la parte venditrice', 'la parte acquirente']),
@@ -384,6 +386,13 @@ DocKind? detectKindEntry(String raw) {
       best = k;
     }
   }
+  // L'avviso di una rata nomina la gestione e il condomino come l'estratto
+  // conto, ma è la richiesta di pagare quella rata.
+  if (best?.name == 'Estratto conto condominiale' &&
+      !RegExp(r'estratto\s+conto|rendiconto|situazione\s+contabile|movimenti').hasMatch(t) &&
+      installmentMentions(t).isNotEmpty) {
+    return documentKinds.firstWhere((k) => k.name == 'Spese condominiali');
+  }
   return best;
 }
 
@@ -707,6 +716,9 @@ class DocFacts {
     this.period,
     this.heading,
     this.weakKind = false,
+    this.installment,
+    this.expenseItem,
+    this.exercise,
   });
   final String? kind;
   final String? issuer;
@@ -716,6 +728,15 @@ class DocFacts {
   final String? municipality;
   final String? subject;
   final String? period;
+
+  /// Di quale rata si tratta (prima, seconda, unica…).
+  final Installment? installment;
+
+  /// Spesa del condominio (riscaldamento, ascensore, ordinaria…).
+  final String? expenseItem;
+
+  /// Esercizio della gestione ("2025/2026").
+  final String? exercise;
 
   /// Intestazione, usata come titolo se il tipo non è riconosciuto.
   final String? heading;
@@ -750,6 +771,12 @@ class DocFacts {
         !parts.any((p) => p.toLowerCase().contains(subject!.toLowerCase()))) {
       parts.add('($subject)');
     }
+    if (kind == 'Spese condominiali') {
+      if (expenseItem != null) parts.add(expenseItem!);
+      if (exercise != null) parts.add(exercise!);
+    }
+    // La causale tra parentesi la dice già? Allora non si ripete.
+    if (installment != null && !parts.any(titleHasInstallment)) parts.add(installment!.label);
     return parts.join(' ');
   }
 
@@ -764,7 +791,7 @@ class DocFacts {
             'Comunicazione di irregolarità', 'IMU', 'TARI', 'Multa', 'Bollo auto', 'Canone RAI',
             'Quietanza assicurativa', 'Preventivo', 'Conferma d\'ordine', 'Sollecito di pagamento',
             'Addebito diretto', 'Biglietto aereo', 'Biglietto treno', 'Prenotazione alloggio',
-            'Tasse universitarie', 'Retta scolastica', 'Rimborso fiscale', 'Tagliando auto',
+            'Tasse universitarie', 'Retta scolastica', 'Spese condominiali', 'Rimborso fiscale', 'Tagliando auto',
           }.contains(kind));
 }
 
@@ -784,6 +811,9 @@ DocFacts extractFacts(String raw) {
     period: detectPeriod(text),
     heading: kind == null || weak ? detectHeading(text) : null,
     weakKind: weak,
+    installment: installmentFor(kind, text),
+    expenseItem: isCondominium(text) ? detectExpenseItem(text) : null,
+    exercise: detectExercise(text),
   );
 }
 

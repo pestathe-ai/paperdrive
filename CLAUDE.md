@@ -34,6 +34,10 @@ volte trascritte male).
 - Ogni foto, file o condivisione passa dalla coda (`import_queue.dart`) PRIMA di
   essere letta, ed esce solo a documento salvato: mai chiamare `_ingestAll`
   direttamente e mai buttare un file che non si riesce a leggere.
+- Spese a rate (soprattutto condominio): il nome dice sempre quale rata e quale
+  spesa (`installments.dart`); non si copiano mai dal documento d'esempio.
+- Backup (`backup_service.dart`): deve dire sempre se manca qualche PDF; mai
+  password delle email dentro.
 - Persona: prima i codici fiscali già noti, poi il nome, poi l'AI.
 - Ciò che l'app ha imparato vince sulle regole iniziali; l'AI crea categorie o
   tag solo finché ci sono meno di `Learner.minTraining` esempi.

@@ -1,3 +1,6 @@
+import 'dart:convert';
+import 'dart:typed_data';
+
 import 'package:enough_mail/enough_mail.dart'
     show ContentDisposition, Discover, ImapClient, MessageSequence, MimeMessage;
 
@@ -94,6 +97,7 @@ class MailImporter {
     MailConfig cfg,
     Future<bool> Function(MailItem) handle, {
     void Function(String)? status,
+    Future<void> Function()? onProcessed,
   }) async {
     final log = <String>[];
     for (final account in cfg.accounts) {
@@ -109,7 +113,7 @@ class MailImporter {
         await client.login(account.username, account.password);
         for (final rule in rules) {
           try {
-            final n = await _runRule(client, cfg, rule, handle, status);
+            final n = await _runRule(client, cfg, rule, handle, status, onProcessed);
             log.add('${rule.name}: $n file importati');
           } catch (e) {
             log.add('${rule.name}: errore ($e)');
@@ -135,6 +139,7 @@ class MailImporter {
     MailRule rule,
     Future<bool> Function(MailItem) handle,
     void Function(String)? status,
+    Future<void> Function()? onProcessed,
   ) async {
     final box = await client.selectMailboxByPath(rule.folder.isEmpty ? 'INBOX' : rule.folder);
     final validity = box.uidValidity ?? 0;
@@ -171,8 +176,13 @@ class MailImporter {
             }
             final bytes = msg.getPart(ci.fetchId)?.decodeContentBinary();
             if (bytes == null || bytes.isEmpty) continue;
-            final input = await ingestor.stageFile(name, bytes, source: DocSource.mail);
-            items.add(MailItem(rule, info, input, attachmentName: name));
+            try {
+              final input = await ingestor.stageFile(name, bytes, source: DocSource.mail);
+              items.add(MailItem(rule, info, input, attachmentName: name));
+            } catch (_) {
+              // Un allegato illeggibile non blocca le email che vengono dopo.
+              handledAll = false;
+            }
           }
         }
         if (rule.consume != MailConsume.attachments) {
@@ -185,6 +195,8 @@ class MailImporter {
               if (info.date != null) ('Data', info.date!.toLocal().toString().substring(0, 16)),
             ],
             body: info.body,
+            checksum: Ingestor.checksumOf(
+                Uint8List.fromList(utf8.encode('${info.from}|${info.date?.toIso8601String()}|${info.subject}|${info.body}'))),
           );
           items.add(MailItem(rule, info, input, attachmentName: null));
         }
@@ -201,6 +213,8 @@ class MailImporter {
       if (!handledAll) continue; // si riproverà la prossima volta
       done.add('$validity:$uid');
       if (any) {
+        // Subito sul telefono: se l'app viene chiusa ora, non si importa di nuovo.
+        await onProcessed?.call();
         try {
           switch (rule.after) {
             case MailAfter.nothing:

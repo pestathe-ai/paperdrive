@@ -2,19 +2,28 @@
 /// documenti simili e divisione delle scansioni con codici a barre.
 library;
 
+import 'amounts.dart' show parseEuro;
 import 'archive.dart';
 import 'drive_learning.dart' show learnedPathFits;
 import 'extract.dart';
+import 'installments.dart';
 import 'matching.dart' show Idf, cosine, matchText, weightedVector;
 import 'models.dart';
+import 'text_utils.dart' show normalize;
 import 'workflows.dart';
 
 // ---------------------------------------------------------------------------
 // Titolo automatico
 
 /// Titolo automatico: il nome del file se è già descrittivo, altrimenti
-/// costruito dal modello (tipo specifico, dettagli, importo, ente).
+/// costruito dal modello (tipo specifico, dettagli, importo, ente). Per le
+/// spese a rate dice sempre di quale rata si tratta.
 String? autoTitle(Archive a, Document d) {
+  final t = _autoTitle(a, d);
+  return t == null ? null : completeTitle(a, d, t);
+}
+
+String? _autoTitle(Archive a, Document d) {
   if (!a.config.autoTitle) return null;
   // Prima di tutto: come hai rinominato tu documenti simili.
   final learned = learnedTitle(a, d);
@@ -31,6 +40,54 @@ String? autoTitle(Archive a, Document d) {
   }
   final t = renderTitle(a.config.titleTemplate, a, d);
   return t.isEmpty ? null : t;
+}
+
+/// Aggiunge al titolo la rata (es. "prima rata") se il documento riguarda
+/// una rata e il titolo non la dice. Con [correct] corregge anche una rata
+/// sbagliata (es. scritta dall'AI).
+String completeTitle(Archive a, Document d, String title, {bool correct = false}) {
+  final kind = detectKind(d.content);
+  final i = installmentFor(kind, d.content) ?? installmentFromSchedule(a, d, kind: kind);
+  if (i == null) return title;
+  if (titleHasInstallment(title)) {
+    return correct && i.numbers.isNotEmpty ? replaceInstallment(title, i) : title;
+  }
+  if (normalize(title).contains(i.label)) return title;
+  // Prima dell'ente o della data in fondo.
+  final tail = RegExp(r'\s+(?:- \D.*|\d{1,2}[-/.]\d{1,2}[-/.]\d{2,4})$').firstMatch(title);
+  return tail == null
+      ? '$title ${i.label}'
+      : '${title.substring(0, tail.start)} ${i.label}${title.substring(tail.start)}';
+}
+
+/// La ricevuta non dice quale rata è? Si cerca in archivio il piano delle
+/// rate dello stesso condominio: stesso importo e scadenza vicina.
+Installment? installmentFromSchedule(Archive a, Document d, {String? kind}) {
+  if (!isCondominium(d.content) || !installmentsMatter(kind ?? detectKind(d.content), d.content)) return null;
+  // Ne nomina più d'una: è un piano, non un pagamento.
+  if (installmentMentions(d.content).isNotEmpty) return null;
+  final amount = d.amount ?? parseEuro(detectAmount(d.content));
+  if (amount == null) return null;
+  final cents = (amount * 100).round();
+  final item = detectExpenseItem(d.content);
+  Installment? best;
+  var bestDays = 46;
+  for (final o in a.activeDocuments) {
+    // Prima il controllo veloce: si passano tutti i documenti.
+    if (o.id == d.id || !RegExp('rata', caseSensitive: false).hasMatch(o.content) || !isCondominium(o.content)) continue;
+    final schedule = installmentSchedule(o.content);
+    if (schedule.length < 2) continue;
+    final other = detectExpenseItem(o.content);
+    if (item != null && other != null && item != other) continue;
+    for (final s in schedule) {
+      final days = s.date.difference(d.created).inDays.abs();
+      if (s.cents == cents && days < bestDays) {
+        bestDays = days;
+        best = s.installment;
+      }
+    }
+  }
+  return best;
 }
 
 /// Se il tipo specifico del documento ha una categoria (es. Visura catastale
@@ -72,6 +129,11 @@ String titleToTemplate(Archive a, Document d) {
   final c = d.created;
   final y = '${c.year}', yy = _two(c.year % 100), m = _two(c.month), dd = _two(c.day);
   final mi = '${c.month}', di = '${c.day}';
+  // "2025/2026" è l'esercizio, non l'anno della data.
+  if (detectExercise(d.content) case final e?) {
+    final y1 = e.substring(0, 4), y2 = e.substring(5);
+    sub('$y1\\s?[/-]\\s?(?:$y2|${y2.substring(2)})', '{esercizio}');
+  }
   // Date complete, dalle più lunghe.
   for (final sep in ['-', '/', '.', '_', ' ']) {
     final s = esc(sep);
@@ -129,7 +191,19 @@ Document? similarRenamed(Archive a, Document d, {double min = 0.5}) {
 String? learnedTitle(Archive a, Document d) {
   final example = similarRenamed(a, d);
   if (example == null) return null;
-  final t = renderTitle(titleToTemplate(a, example), a, d);
+  var template = titleToTemplate(a, example);
+  // Quale rata e quale spesa cambiano da un documento all'altro: non si
+  // copiano dall'esempio ("Box prima rata" → "Box seconda rata").
+  final kind = detectKind(d.content);
+  if (titleHasInstallment(template)) {
+    template = replaceInstallment(
+        template, installmentFor(kind, d.content) ?? installmentFromSchedule(a, d, kind: kind));
+  }
+  if (isCondominium(d.content)) {
+    final from = detectExpenseItem(example.content), to = detectExpenseItem(d.content);
+    if (from != null && to != null) template = replaceExpenseItem(template, from, to);
+  }
+  final t = renderTitle(template, a, d);
   return t.isEmpty ? null : t;
 }
 

@@ -1,6 +1,8 @@
 import 'dart:async';
+import 'dart:convert';
 import 'dart:io';
 import 'dart:isolate';
+import 'dart:math' as math;
 import 'dart:typed_data';
 
 import 'package:path/path.dart' as p;
@@ -13,6 +15,7 @@ import '../core/ai.dart';
 import '../core/amounts.dart';
 import '../core/archive.dart';
 import '../core/assistant.dart';
+import '../core/backup_plan.dart';
 import '../core/learner.dart';
 import '../core/dates.dart';
 import '../core/drive_learning.dart';
@@ -32,6 +35,7 @@ import '../core/sync_merge.dart';
 import '../core/text_utils.dart';
 import '../core/workflows.dart';
 import '../services/ai_assistant.dart';
+import '../services/backup_service.dart';
 import '../services/drive_sync.dart';
 import '../services/import_queue.dart';
 import '../services/ingest.dart';
@@ -172,6 +176,7 @@ class AppState extends ChangeNotifier {
     if (retireEmptyLearnedPaths(archive) > 0) amounts++;
     if (amounts > 0) await storage.saveArchive(archive);
     await storage.clearTmp(all: true);
+    await storage.freshBackupDir();
     // Quando l'app va in secondo piano Android può chiuderla in ogni momento:
     // le modifiche in attesa si salvano subito.
     AppLifecycleListener(onHide: _flush);
@@ -209,9 +214,26 @@ class AppState extends ChangeNotifier {
 
   /// Riaddestra il classificatore in un processo separato.
   Future<void> retrain({bool force = false}) async {
-    if (training) return;
+    // Già in corso (es. all'avvio, quando arriva un file condiviso): si
+    // aspetta che finisca. Senza, il documento verrebbe classificato come se
+    // l'app non avesse imparato nulla.
+    while (_trainRun != null) {
+      await _trainRun;
+    }
     final sig = _trainingSignature();
     if (!force && sig == _trainedSignature) return;
+    final run = _train(sig);
+    _trainRun = run;
+    try {
+      await run;
+    } finally {
+      _trainRun = null;
+    }
+  }
+
+  Future<void>? _trainRun;
+
+  Future<void> _train(String sig) async {
     training = true;
     notifyListeners();
     try {
@@ -310,6 +332,14 @@ class AppState extends ChangeNotifier {
       _meaningSaveTimer!.cancel();
       unawaited(storage.saveMeanings(meanings));
     }
+  }
+
+  @override
+  void dispose() {
+    for (final t in [_saveTimer, _syncTimer, _trainTimer, _meaningSaveTimer]) {
+      t?.cancel();
+    }
+    super.dispose();
   }
 
   void _saveMeaningsSoon() {
@@ -568,12 +598,40 @@ class AppState extends ChangeNotifier {
       busy = null;
       notifyListeners();
       unawaited(storage.clearTmp());
-      unawaited(ai.release());
+      unawaited(_exclusive(ai.release));
     }
     return results;
   }
 
+  /// Un documento alla volta: coda, posta e "Da importare" possono partire
+  /// insieme, ma l'AI e il classificatore sono uno solo.
+  Future<void> _turn = Future.value();
+  Future<T> _exclusive<T>(Future<T> Function() f) {
+    final r = _turn.then((_) => f());
+    _turn = r.then((_) {}, onError: (_) {});
+    return r;
+  }
+
   Future<IngestResult> _ingestOne(
+    StagedInput input, {
+    String prefix = '',
+    MailItem? mailItem,
+    int? asn,
+    bool checkDuplicates = true,
+    List<String>? folders,
+    bool light = false,
+    bool resumed = false,
+  }) =>
+      _exclusive(() => _ingestNow(input,
+          prefix: prefix,
+          mailItem: mailItem,
+          asn: asn,
+          checkDuplicates: checkDuplicates,
+          folders: folders,
+          light: light,
+          resumed: resumed));
+
+  Future<IngestResult> _ingestNow(
     StagedInput input, {
     String prefix = '',
     MailItem? mailItem,
@@ -744,7 +802,9 @@ class AppState extends ChangeNotifier {
     fillAmount(doc, ai: ai?.amount);
     final title = autoTitle(archive, doc);
     if (title != null) doc.title = title;
-    if (ai?.title != null && aiMayRetitle(archive, doc)) doc.title = ai!.title!;
+    if (ai?.title != null && aiMayRetitle(archive, doc)) {
+      doc.title = completeTitle(archive, doc, ai!.title!, correct: true);
+    }
     applyPeople(archive, doc, aiPerson: ai?.person, aiSpecialty: ai?.specialty, aiHealthKind: ai?.healthKind);
     applySubfolder(archive, doc,
         ask: !settings.neverAsk,
@@ -815,9 +875,14 @@ class AppState extends ChangeNotifier {
         mail,
         (item) async {
           final r = await _ingestOne(item.input, mailItem: item);
-          if (r.doc != null) added++;
+          if (r.doc != null) {
+            added++;
+            // Salvato prima di segnare l'email come importata.
+            await storage.saveArchive(archive);
+          }
           return r.ok;
         },
+        onProcessed: () => storage.saveMail(mail),
         status: (s) {
           busy = s;
           notifyListeners();
@@ -1193,6 +1258,8 @@ class AppState extends ChangeNotifier {
             results.addAll(await _ingestSplitting(staged, prefix: prefix, folders: f.folders));
           }
           if (results.every((r) => r.ok)) {
+            // Salvato prima di togliere il file da Drive.
+            await storage.saveArchive(archive);
             await drive.trashInboxFile(f.id);
             if (results.any((r) => r.doc != null)) {
               done++;
@@ -1223,7 +1290,7 @@ class AppState extends ChangeNotifier {
       try {
         await WakelockPlus.disable();
       } catch (_) {}
-      unawaited(ai.release());
+      unawaited(_exclusive(ai.release));
       notifyListeners();
     }
     final parts = <String>[
@@ -1244,7 +1311,7 @@ class AppState extends ChangeNotifier {
     busy = 'L\'AI sta leggendo il documento…';
     notifyListeners();
     try {
-      final r = await ai.analyze(model, buildAiPrompt(archive, d));
+      final r = await _exclusive(() => ai.analyze(model, buildAiPrompt(archive, d)));
       if (r == null) return null;
       final before = d.toJson();
       final fields = applyAiResult(archive, d, r, retitle: false);
@@ -1254,7 +1321,7 @@ class AppState extends ChangeNotifier {
       }
       // Chiesto esplicitamente: il titolo dell'AI, se non l'hai scritto tu.
       if (r.title != null && !d.titleEdited && r.title != d.title) {
-        d.title = r.title!;
+        d.title = completeTitle(archive, d, r.title!, correct: true);
         fields.add('titolo');
       }
       if (logChanges(archive, before, d, via: 'AI')) {
@@ -1265,7 +1332,7 @@ class AppState extends ChangeNotifier {
     } finally {
       busy = null;
       notifyListeners();
-      unawaited(ai.release());
+      unawaited(_exclusive(ai.release));
     }
   }
 
@@ -1302,6 +1369,8 @@ class AppState extends ChangeNotifier {
   /// Toglie dal telefono i PDF che sono già su Drive: appena caricati,
   /// tranne quelli che hai aperto nelle ultime 24 ore.
   Future<int> _freeSpace({Duration keep = Duration.zero, bool force = false}) async {
+    // I file servono al backup in corso.
+    if (backingUp) return 0;
     var n = 0;
     final limit = DateTime.now().subtract(keep);
     final recent = DateTime.now().subtract(const Duration(days: 1));
@@ -1336,7 +1405,7 @@ class AppState extends ChangeNotifier {
     var q = parseQuestion(archive, question);
     final model = aiModelById(settings.aiModel);
     if (useAi && model != null) {
-      final raw = await ai.generate(model, buildAskPrompt(archive, question), maxOutputTokens: 160);
+      final raw = await _exclusive(() => ai.generate(model, buildAskPrompt(archive, question), maxOutputTokens: 160));
       if (raw != null) q = mergeAskResponse(archive, q, raw);
     }
     final hits = runAsk(archive, q, searchIndex);
@@ -1605,7 +1674,8 @@ class AppState extends ChangeNotifier {
         nd.touch();
         n++;
       }
-      if (trashOriginal && n > 0) moveToTrash([d]);
+      // Se una parte non è riuscita, l'originale resta.
+      if (trashOriginal && n > 0 && n == groups.where((g) => g.isNotEmpty).length) moveToTrash([d]);
       changed();
       return n;
     } finally {
@@ -1793,9 +1863,13 @@ class AppState extends ChangeNotifier {
     final done = <String>[];
     for (final e in originals.entries) {
       final docs = [for (final id in e.value) archive.documents[id]];
+      // Documento non più in archivio: l'originale è forse l'unica copia.
+      if (docs.any((d) => d == null || d.deleted)) {
+        done.add(e.key);
+        continue;
+      }
       // Tutti i documenti di quel file devono essere su Drive.
-      final ready = docs.every((d) => d == null || d.deleted || onDrive.contains(d.primaryFile));
-      if (!ready) continue;
+      if (!docs.every((d) => onDrive.contains(d!.primaryFile))) continue;
       if (await Originals.delete(e.key)) n++;
       done.add(e.key);
     }
@@ -2073,6 +2147,16 @@ class AppState extends ChangeNotifier {
   }
 
   Future<void> _clearLocal() async {
+    // Prima si carica tutto su Drive; ciò che esiste solo qui non si tocca.
+    await syncNow(silent: true);
+    while (syncing) {
+      await Future<void>.delayed(const Duration(milliseconds: 500));
+    }
+    final here = archive.activeDocuments.where((d) => !onDrive.contains(d.primaryFile)).length;
+    if (here > 0 || storage.queue.waiting > 0 || storage.queue.failed.isNotEmpty) {
+      throw Exception('Alcuni documenti sono solo su questo telefono (da pagare o non ancora su Drive): '
+          'si perderebbero. Tienili, oppure archiviali prima.');
+    }
     for (final name in await storage.localFileNames()) {
       try {
         await storage.docFile(name).delete();
@@ -2088,6 +2172,225 @@ class AppState extends ChangeNotifier {
     searchIndex.clear();
     await storage.saveArchive(archive);
     notifyListeners();
+  }
+
+  // ---------------------------------------------------------------------
+  // Backup
+
+  bool backingUp = false;
+
+  /// Per email: un file più grande viene spesso rifiutato.
+  static const int mailPartSize = 17 * 1024 * 1024;
+
+  /// Documenti da mettere nel backup.
+  List<Document> backupDocs({required bool onlyNew}) {
+    final since = settings.lastBackup ?? 0;
+    return [
+      for (final d in archive.documents.values)
+        if (!d.deleted && (!onlyNew || d.added > since || d.modified > since)) d,
+    ];
+  }
+
+  /// Prepara il backup (uno zip, o più di uno se [split]). I PDF che stanno
+  /// solo su Drive si scaricano apposta.
+  Future<BackupResult> createBackup({required bool onlyNew, required bool split, String? password}) async {
+    if (backingUp) throw Exception('C\'è già un backup in corso');
+    backingUp = true;
+    void say(String s) {
+      busy = s;
+      notifyListeners();
+    }
+
+    say('Preparo il backup…');
+    try {
+      await WakelockPlus.enable();
+    } catch (_) {}
+    try {
+      final dir = await storage.freshBackupDir();
+      final now = DateTime.now();
+      final docs = backupDocs(onlyNew: onlyNew);
+      final indexJson = jsonEncode(archive.toJson());
+      final paths = <String, (String, String)>{}; // documento → (nome, percorso)
+      final toFetch = <String, Document>{};
+      for (final d in docs) {
+        for (final name in {d.primaryFile, d.fileName}) {
+          final f = storage.docFile(name);
+          if (await f.exists() && await f.length() > 0) {
+            paths[d.id] = (name, f.path);
+            break;
+          }
+        }
+        if (!paths.containsKey(d.id)) toFetch[d.primaryFile] = d;
+      }
+      if (toFetch.isNotEmpty && settings.driveEnabled) {
+        final down = await Directory(p.join(dir.path, 'pdf')).create();
+        say('Scarico da Drive i PDF che mancano sul telefono: 0 di ${toFetch.length}');
+        final ok = await drive.fetchFiles(
+          toFetch.keys.toList(),
+          folderId: _folder,
+          dir: down.path,
+          progress: (n) => say('Scarico da Drive i PDF che mancano sul telefono: $n di ${toFetch.length}'),
+        );
+        for (final name in ok) {
+          paths[toFetch[name]!.id] = (name, p.join(down.path, name));
+        }
+      }
+      final missing = [for (final d in docs) if (!paths.containsKey(d.id)) d.title];
+      final present = [for (final d in docs) if (paths.containsKey(d.id)) d];
+      final sizes = {for (final d in present) d.id: await File(paths[d.id]!.$2).length()};
+      // Con la password anche i nomi dei documenti restano nascosti: stanno
+      // solo nell'elenco cifrato.
+      final names = backupEntryNames(archive, present);
+      if (password != null) {
+        var n = 0;
+        for (final d in present) {
+          names[d.id] = 'Documenti/${(++n).toString().padLeft(5, '0')}.pdf';
+        }
+      }
+      // L'elenco va in ogni parte, così ognuna si può ripristinare da sola.
+      final overhead = indexJson.length ~/ 2;
+      final parts = splitBySize(
+        present,
+        (d) => sizes[d.id]! + 512,
+        split ? math.max(mailPartSize - overhead, 2 * 1024 * 1024) : null,
+      );
+      final mailJson = jsonEncode(mail.withoutPasswords());
+      final day = formatDate(now).replaceAll('/', '-');
+      final out = <File>[];
+      for (var i = 0; i < parts.length; i++) {
+        final label = parts.length == 1 ? '' : ' parte ${i + 1} di ${parts.length}';
+        final path = p.join(dir.path, 'PaperLink backup $day$label.zip');
+        say('Scrivo il backup$label…');
+        await writeBackup(
+          out: path,
+          indexJson: indexJson,
+          mailJson: mailJson,
+          manifest: {
+            'app': 'paperdrive',
+            'format': 1,
+            'created': now.millisecondsSinceEpoch,
+            'part': i + 1,
+            'parts': parts.length,
+            'documents': docs.length,
+            'onlyNew': onlyNew,
+          },
+          files: [
+            for (final d in parts[i]) (path: paths[d.id]!.$2, entry: names[d.id]!, name: paths[d.id]!.$1),
+          ],
+          password: password,
+          progress: (v) => say('Scrivo il backup$label: ${(v * 100).round()}%'),
+        );
+        out.add(File(path));
+      }
+      try {
+        await Directory(p.join(dir.path, 'pdf')).delete(recursive: true);
+      } catch (_) {}
+      var bytes = 0;
+      for (final f in out) {
+        bytes += await f.length();
+      }
+      return BackupResult(
+        files: out,
+        documents: present.length,
+        missing: missing,
+        waiting: storage.queue.waiting + storage.queue.failed.length,
+        bytes: bytes,
+        created: now,
+      );
+    } finally {
+      backingUp = false;
+      busy = null;
+      try {
+        await WakelockPlus.disable();
+      } catch (_) {}
+      notifyListeners();
+    }
+  }
+
+  /// Il backup è stato mandato o salvato da qualche parte.
+  Future<void> backupDone(BackupResult r) async {
+    // Se mancano dei PDF, "solo i nuovi" deve ripartire da prima.
+    if (r.missing.isNotEmpty) return;
+    settings.lastBackup = r.created.millisecondsSinceEpoch;
+    await saveSettings();
+  }
+
+  /// Rimette i documenti di uno o più file di backup (anche parti diverse).
+  /// Quello che c'è già resta: vale la versione più recente.
+  Future<String> restoreBackup(List<String> paths, {String? password}) async {
+    if (readOnly) throw Exception('Archivio in sola lettura');
+    if (backingUp) throw Exception('C\'è un backup in corso');
+    backingUp = true;
+    busy = 'Apro il backup…';
+    notifyListeners();
+    try {
+      final dir = await storage.freshBackupDir();
+      final contents = <BackupContent>[];
+      for (var i = 0; i < paths.length; i++) {
+        busy = 'Leggo il backup${paths.length > 1 ? ' (${i + 1} di ${paths.length})' : ''}…';
+        notifyListeners();
+        contents.add(await readBackup(paths[i], dir: p.join(dir.path, 'r$i'), password: password));
+      }
+      if (contents.isEmpty) return 'Nessun file scelto';
+      var backup = Archive.fromJson(contents.first.index);
+      for (final c in contents.skip(1)) {
+        backup = mergeArchives(backup, Archive.fromJson(c.index)).$1;
+      }
+      while (syncing) {
+        await Future<void>.delayed(const Duration(milliseconds: 500));
+      }
+      // Da qui a "archive = …" niente attese: nel frattempo non può cambiare.
+      final (restored, back, renamed) = restoreArchive(archive, backup);
+      archive = restored;
+      var files = 0;
+      final thumbs = <(Document, File)>[];
+      for (final c in contents) {
+        for (final e in c.files.entries) {
+          final old = docIdOfFile(e.key);
+          final d = archive.documents[renamed[old] ?? old];
+          if (d == null || d.deleted) continue;
+          final name = '${d.id}${e.key.substring(old.length)}';
+          final target = storage.docFile(name);
+          if (!d.fileNames.contains(name) || await target.exists()) continue;
+          await File(e.value).rename(target.path);
+          files++;
+          thumbs.add((d, target));
+        }
+      }
+      if (mail.accounts.isEmpty) {
+        final m = contents.map((c) => c.mail).whereType<Map<String, dynamic>>().firstOrNull;
+        if (m != null) {
+          mail = MailConfig.fromJson(m);
+          await storage.saveMail(mail);
+        }
+      }
+      searchIndex.clear();
+      await storage.saveArchive(archive);
+      changed(entities: true);
+      var lost = 0;
+      for (final d in archive.activeDocuments) {
+        if (onDrive.contains(d.primaryFile)) continue;
+        if (!await storage.docFile(d.primaryFile).exists() && !await storage.docFile(d.fileName).exists()) lost++;
+      }
+      for (var i = 0; i < thumbs.length; i++) {
+        busy = 'Anteprime: ${i + 1} di ${thumbs.length}';
+        notifyListeners();
+        try {
+          final (d, file) = thumbs[i];
+          if (!await thumbOf(d).exists()) await ingestor.makeThumbnail(file.path, d.id);
+        } catch (_) {}
+      }
+      return [
+        back == 0 ? 'I documenti del backup c\'erano già tutti' : back == 1 ? '1 documento ripristinato' : '$back documenti ripristinati',
+        if (files > 0) '$files PDF rimessi sul telefono',
+        if (lost > 0) '${lost == 1 ? '1 documento' : '$lost documenti'} senza PDF: scegli anche le altre parti del backup, o collega Drive',
+      ].join(' · ');
+    } finally {
+      await storage.freshBackupDir();
+      backingUp = false;
+      busy = null;
+      notifyListeners();
+    }
   }
 
   /// Crea un link pubblico al PDF (originale o archiviato).
@@ -2110,6 +2413,29 @@ class AppState extends ChangeNotifier {
     d.shareLink = null;
     saveDocument(d);
   }
+}
+
+/// Un backup pronto da condividere o salvare.
+class BackupResult {
+  BackupResult({
+    required this.files,
+    required this.documents,
+    required this.missing,
+    required this.waiting,
+    required this.bytes,
+    required this.created,
+  });
+
+  final List<File> files;
+  final int documents;
+
+  /// Titoli dei documenti il cui PDF non si è trovato.
+  final List<String> missing;
+
+  /// File ancora in coda, non ancora documenti: non sono nel backup.
+  final int waiting;
+  final int bytes;
+  final DateTime created;
 }
 
 /// Rende [AppState] disponibile alle schermate.
